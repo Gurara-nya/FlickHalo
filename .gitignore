@@ -1,0 +1,26 @@
+# SwiftPM and Xcode
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.dSYM/
+*.xcworkspace/xcuserdata/
+
+# Local packages and release artifacts
+dist/
+*.app/
+*.dmg
+*.zip
+*.tar.gz
+
+# Local data and credentials
+.DS_Store
+.env
+.env.*
+credentials.json
+*.p12
+*.mobileprovision
+*.key
+*.pem
+*.log
