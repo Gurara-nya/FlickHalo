@@ -1,0 +1,38 @@
+name: 平板兼容性反馈
+description: 分享触控轮盘、焦点、屏幕旋转或听写的实测结果。
+title: "[平板实测] "
+body:
+  - type: markdown
+    attributes:
+      value: 感谢试用轻环。请勿提交序列号、API 密钥、私人录音或未脱敏的日志。
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号和触控驱动
+      placeholder: 机型、移植项目和驱动版本
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: macOS 版本与 FlickHalo 版本
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: 哪些功能可用？
+      description: 请将没有试过的功能标为未测试。
+      value: |
+        单指滑动、内外圈切换与松手取消：
+        复制、粘贴与焦点：
+        横竖屏切换与边角：
+        双击和长按：
+        麦克风、语音识别与定稿：
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 遇到问题时的步骤、预期和实际结果
+      description: 如果可能，请附上用鼠标做同样操作时的对照结果。

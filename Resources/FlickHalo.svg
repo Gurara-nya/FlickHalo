@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="0.24" y1="0" x2="0.76" y2="1">
+      <stop stop-color="#505459"/><stop offset="0.5" stop-color="#292C30"/><stop offset="1" stop-color="#101114"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0.42" y2="1">
+      <stop stop-color="#96999E"/><stop offset="1" stop-color="#292B31"/>
+    </linearGradient>
+    <linearGradient id="halo" x1="0.12" y1="0" x2="0.83" y2="1">
+      <stop stop-color="#FDFEFF"/><stop offset="0.52" stop-color="#B6BAC0"/><stop offset="1" stop-color="#ECEEF2"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="114" width="824" height="824" rx="193" fill="#000" opacity=".16"/>
+  <rect x="100" y="100" width="824" height="824" rx="193" fill="url(#tile)" stroke="url(#edge)" stroke-width="6"/>
+  <circle cx="512" cy="518" r="292" stroke="#000" stroke-width="54" opacity=".17"/>
+  <circle cx="512" cy="512" r="292" stroke="#999DA5" stroke-width="52" opacity=".29"/>
+  <path d="M798 454A292 292 0 1 1 570 226" stroke="url(#halo)" stroke-width="54" stroke-linecap="round"/>
+  <circle cx="718.5" cy="305.5" r="65" fill="#15181E" opacity=".6"/>
+  <circle cx="718.5" cy="305.5" r="55" fill="url(#halo)" stroke="#FFF" stroke-width="5"/>
+  <path d="M366 477V547M439 415V609M512 367V657M585 441V583M658 481V543" stroke="#F9FAFC" stroke-width="45" stroke-linecap="round"/>
+</svg>
