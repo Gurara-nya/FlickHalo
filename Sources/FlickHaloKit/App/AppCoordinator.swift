@@ -91,6 +91,7 @@ public final class AppCoordinator {
     @ObservationIgnored public private(set) lazy var keyboard = TouchKeyboardController(owner: self)
     @ObservationIgnored private var keyboardBounds: CGRect?
     @ObservationIgnored private var originalPodCenter: CGPoint?
+    @ObservationIgnored private var orbToastPanel: NonActivatingPanel?
     private weak var panel: NonActivatingPanel?
     public var onOpenSettingsRequested: (() -> Void)?
     public var onOpenPermissionsRequested: (() -> Void)?
@@ -156,7 +157,14 @@ public final class AppCoordinator {
             for: currentOrbSize, anchorCenter: point,
             within: bounds ?? visibleFrame(at: point), margin: 6
         )
-        panel.transition(to: unobscured(frame), animated: animated)
+        let target = unobscured(frame)
+        if !animated && panel.frame.size == target.size {
+            if panel.frame.origin != target.origin {
+                panel.setFrameOrigin(target.origin)
+            }
+        } else {
+            panel.transition(to: target, animated: animated)
+        }
         if commit { settings.savedOrbCenter = frame.center }
     }
 
@@ -221,6 +229,7 @@ public final class AppCoordinator {
 
     public func expandPod(tab: PodTab = .voice) {
         guard !isSpeechBusy, !isInjecting else { return }
+        orbToastPanel?.orderOut(nil)
         if tab != .voice { exitManualTextEditIfNeeded(restoreTargetFocus: true) }
         focusMonitor.refreshCurrentFrontmost()
         selectedTab = tab
@@ -269,11 +278,23 @@ public final class AppCoordinator {
             case .toggleKeyboard:
                 keyboard.toggle()
                 return
+            case .toggleSystemKeyboard:
+                keyboard.toggleSystemKeyboard()
+                return
             case .panel(let tab):
                 expandPod(tab: tab)
                 return
             case .key(let action):
-                key = action
+                switch action {
+                case .missionControl:
+                    MacActionExecutor.launchMissionControl()
+                    return
+                case .interactiveScreenshot:
+                    MacActionExecutor.triggerInteractiveScreenshot()
+                    return
+                default:
+                    key = action
+                }
             }
         }
 
@@ -1227,12 +1248,57 @@ public final class AppCoordinator {
         toastDismissTask?.cancel()
         let msg = ToastMessage(kind: kind, text: text)
         toast = msg
+        if visualState == .idleOrb, let panel, panel.isVisible {
+            presentOrbToast(msg, near: panel)
+        } else {
+            orbToastPanel?.orderOut(nil)
+        }
         toastDismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_600_000_000)
             if !Task.isCancelled, self?.toast?.id == msg.id {
                 self?.toast = nil
+                self?.orbToastPanel?.orderOut(nil)
             }
         }
+    }
+
+    private func presentOrbToast(_ msg: ToastMessage, near orb: NSWindow) {
+        let size = CGSize(width: min(320, max(168, CGFloat(msg.text.count) * 14 + 54)), height: 38)
+        let visible = visibleFrame(at: orb.frame.center)
+        let above = orb.frame.maxY + 10 + size.height <= visible.maxY - 6
+        let centerY = above ? orb.frame.maxY + 10 + size.height / 2 : orb.frame.minY - 10 - size.height / 2
+        let target = ScreenBoundsGeometry.clampedFrame(
+            for: size, anchorCenter: CGPoint(x: orb.frame.midX, y: centerY), within: visible, margin: 10
+        )
+        let hud = orbToastPanel ?? {
+            let p = NonActivatingPanel(contentRect: target, useShadow: false)
+            p.ignoresMouseEvents = true
+            p.becomesKeyOnlyIfNeeded = false
+            p.animationBehavior = .none
+            p.isReleasedWhenClosed = false
+            orbToastPanel = p
+            return p
+        }()
+        let symbol: String = switch msg.kind {
+        case .success: "checkmark.circle"
+        case .info: "info.circle"
+        case .warning: "exclamationmark.triangle"
+        case .error: "exclamationmark.circle"
+        }
+        let view = HStack(spacing: 8) {
+            Image(systemName: symbol)
+            Text(msg.text).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
+        }
+        .padding(.horizontal, 13)
+        .frame(width: target.width, height: target.height)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.95), in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.14), lineWidth: 1))
+        .symbolRenderingMode(.monochrome)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        hud.contentView = host
+        hud.setFrame(target, display: true)
+        hud.order(.above, relativeTo: orb.windowNumber)
     }
 
     public nonisolated static func smartConcatenate(_ existing: String, _ addition: String) -> String {

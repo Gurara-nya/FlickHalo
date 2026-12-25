@@ -1,10 +1,10 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Only a fresh tap or explicit request can open the panel. A focus
-/// notification can update a visible session, never manufacture an intent.
+/// Only a fresh tap, explicit request, or verified external focus entry can open the panel.
+/// A background focus notification can update a visible session, never manufacture an intent.
 package struct KeyboardGate {
-    package enum Intent { case click, manual, notification }
+    package enum Intent { case click, manual, notification, focusChange }
     package private(set) var revision: UInt64 = 0
     package private(set) var visible = false
     package private(set) var suppressed = false
@@ -13,7 +13,14 @@ package struct KeyboardGate {
     package init() {}
 
     package mutating func begin(_ intent: Intent) -> UInt64? {
-        if !visible && (intent == .notification || (intent == .click && (!automatic || hardware))) { return nil }
+        if !visible {
+            switch intent {
+            case .notification: return nil
+            case .click, .focusChange:
+                if !automatic || hardware { return nil }
+            case .manual: break
+            }
+        }
         revision &+= 1
         return revision
     }

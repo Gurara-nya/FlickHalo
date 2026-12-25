@@ -45,9 +45,9 @@ struct OrbDoubleTapFeedback: View {
         guard effect != .none, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let diameter = window.frame.width - 8
         let bounds = window.frame.insetBy(dx: -diameter, dy: -diameter)
-        let overlay = NonActivatingPanel(contentRect: bounds)
+        let overlay = NonActivatingPanel(contentRect: bounds, useShadow: false)
         overlay.ignoresMouseEvents = true
-        overlay.hasShadow = false
+        overlay.becomesKeyOnlyIfNeeded = false
         overlay.animationBehavior = .none
         overlay.appearance = window.appearance
         let host = NSHostingView(rootView: ZStack {

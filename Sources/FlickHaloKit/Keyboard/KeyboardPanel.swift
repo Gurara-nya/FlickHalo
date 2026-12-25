@@ -1,43 +1,57 @@
 import AppKit
 import QuartzCore
 
-/// The current frame is always the next animation's starting point, including
-/// during reversals. No run-loop nesting and no display link while idle.
+/// GPU-composited show/hide animations keep the window frame fixed so WindowServer
+/// never re-allocates backing stores or recomputes shadows per frame.
 @MainActor
 final class KeyboardPanel {
     let window: NonActivatingPanel
     let surface: KeySurface
+    private let container: NSView
     var onBounds: (CGRect?) -> Void = { _ in }
-    private var link: CADisplayLink?
-    private var start = CGRect.zero
     private var end = CGRect.zero
-    private var alpha: CGFloat = 0
     private var showing = false
-    private var started: CFTimeInterval = 0
-    private var duration: CFTimeInterval = 0
+    private var animGeneration: UInt64 = 0
     private var dragOrigin: CGPoint?
     private var originFrame = CGRect.zero
+    private var maxUpwardDy: CGFloat = 0
     var dragging: Bool { dragOrigin != nil }
 
     init() {
         let initial = CGRect(x: 0, y: 0, width: 626, height: 278)
-        window = NonActivatingPanel(contentRect: initial)
+        window = NonActivatingPanel(contentRect: initial, useShadow: false)
         window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
+        window.becomesKeyOnlyIfNeeded = false
         window.ignoresMouseEvents = true
-        window.alphaValue = 0
+        window.alphaValue = 1
         window.isExcludedFromWindowsMenu = true
         window.title = "轻环触控键盘"
+
+        let root = NSView(frame: initial)
+        root.wantsLayer = true
+        root.autoresizingMask = [.width, .height]
+
+        container = NSView(frame: initial)
+        container.wantsLayer = true
+        container.autoresizingMask = [.width, .height]
+        container.layer?.opacity = 0
+
         surface = KeySurface(frame: initial)
         surface.autoresizingMask = [.width, .height]
-        if #available(macOS 26.0, *) {
+
+        if RenderPerformance.preferLightweightBackdrop {
+            container.addSubview(surface)
+        } else if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: initial)
+            glass.autoresizingMask = [.width, .height]
             glass.cornerRadius = 23
             glass.contentView = surface
-            window.contentView = glass
+            container.addSubview(glass)
         } else {
             let effect = NSVisualEffectView(frame: initial)
+            effect.autoresizingMask = [.width, .height]
             effect.material = .hudWindow
             effect.state = .active
             effect.blendingMode = .behindWindow
@@ -45,92 +59,216 @@ final class KeyboardPanel {
             effect.layer?.cornerRadius = 23
             effect.layer?.masksToBounds = true
             effect.addSubview(surface)
-            window.contentView = effect
+            container.addSubview(effect)
         }
+
+        root.addSubview(container)
+        window.contentView = root
     }
 
     private var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+    private func currentVisualState() -> (offsetY: CGFloat, opacity: Float) {
+        guard let layer = container.layer else { return (0, 0) }
+        let source = layer.presentation() ?? layer
+        return (source.transform.m42, source.opacity)
+    }
+
     func show(_ frame: CGRect) {
         if showing, end == frame, window.isVisible { return }
         let appearing = !window.isVisible
-        if appearing {
-            window.setFrame(reduced ? frame : frame.offsetBy(dx: 0, dy: -min(120, frame.height * 0.33)), display: true)
-            window.alphaValue = 0
+        let current = appearing ? (offsetY: reduced ? 0 : -min(96, frame.height * 0.28), opacity: Float(0))
+                                : currentVisualState()
+        animGeneration &+= 1
+        showing = true
+        end = frame
+
+        if window.frame.size == frame.size {
+            if window.frame.origin != frame.origin { window.setFrameOrigin(frame.origin) }
+        } else {
+            window.setFrame(frame, display: false)
+        }
+        window.alphaValue = 1
+        window.ignoresMouseEvents = false
+
+        if let layer = container.layer {
+            layer.removeAllAnimations()
+            let needsAnimation = appearing || abs(current.offsetY) > 0.5 || current.opacity < 0.99
+            if !needsAnimation {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.transform = CATransform3DIdentity
+                layer.opacity = 1
+                CATransaction.commit()
+                window.orderFrontRegardless()
+            } else {
+                if appearing {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer.transform = CATransform3DMakeTranslation(0, current.offsetY, 0)
+                    layer.opacity = current.opacity
+                    CATransaction.commit()
+                    window.orderFrontRegardless()
+                } else {
+                    window.orderFrontRegardless()
+                }
+
+                let duration: CFTimeInterval = reduced ? 0.11 : (appearing ? 0.22 : 0.16)
+                let timing = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
+
+                let move = CABasicAnimation(keyPath: "transform.translation.y")
+                move.fromValue = current.offsetY
+                move.toValue = CGFloat(0)
+                move.duration = duration
+                move.timingFunction = timing
+
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = current.opacity
+                fade.toValue = Float(1)
+                fade.duration = duration * 0.78
+                fade.timingFunction = timing
+
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.transform = CATransform3DIdentity
+                layer.opacity = 1
+                CATransaction.commit()
+
+                layer.add(move, forKey: "slide")
+                layer.add(fade, forKey: "fade")
+            }
+        } else {
             window.orderFrontRegardless()
         }
-        window.ignoresMouseEvents = false
-        animate(frame, visible: true, time: appearing ? 0.27 : 0.24)
         onBounds(frame)
     }
 
     func hide(immediate: Bool) {
         dragOrigin = nil
         window.ignoresMouseEvents = true
-        guard window.isVisible else { return }
-        if immediate {
-            onBounds(nil)
-            stop()
+        guard window.isVisible else {
             showing = false
-            window.alphaValue = 0
+            return
+        }
+        animGeneration &+= 1
+        let generation = animGeneration
+        if immediate {
+            showing = false
+            container.layer?.removeAllAnimations()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            container.layer?.transform = CATransform3DIdentity
+            container.layer?.opacity = 0
+            CATransaction.commit()
             window.orderOut(nil)
+            onBounds(nil)
         } else if showing {
-            let offset: CGFloat = reduced ? 0 : min(104, window.frame.height * 0.28)
-            animate(window.frame.offsetBy(dx: 0, dy: -offset), visible: false, time: 0.205)
+            showing = false
+            let current = currentVisualState()
+            let targetOffset: CGFloat = reduced ? 0 : -min(88, window.frame.height * 0.25)
+            let duration: CFTimeInterval = reduced ? 0.10 : 0.17
+            guard let layer = container.layer else {
+                window.orderOut(nil)
+                onBounds(nil)
+                return
+            }
+            let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+            let move = CABasicAnimation(keyPath: "transform.translation.y")
+            move.fromValue = current.offsetY
+            move.toValue = targetOffset
+            move.duration = duration
+            move.timingFunction = timing
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = current.opacity
+            fade.toValue = Float(0)
+            fade.duration = duration
+            fade.timingFunction = timing
+
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.animGeneration == generation, !self.showing else { return }
+                    self.window.orderOut(nil)
+                    self.onBounds(nil)
+                }
+            }
+            CATransaction.setDisableActions(true)
+            layer.transform = CATransform3DMakeTranslation(0, targetOffset, 0)
+            layer.opacity = 0
+            layer.add(move, forKey: "slide")
+            layer.add(fade, forKey: "fade")
+            CATransaction.commit()
         }
     }
 
-    private func animate(_ target: CGRect, visible: Bool, time: CFTimeInterval) {
-        start = window.frame
-        end = target
-        alpha = window.alphaValue
-        showing = visible
-        duration = reduced ? 0.12 : time
-        started = CACurrentMediaTime()
-        if link == nil {
-            let driver = surface.displayLink(target: self, selector: #selector(step))
-            driver.add(to: .main, forMode: .common)
-            link = driver
-        }
-    }
-
-    private func stop() { link?.invalidate(); link = nil }
-    @objc private func step() {
-        let t = min(1, (CACurrentMediaTime() - started)/duration)
-        let progress = showing ? 1 - pow(1-t, 3.6) : t * t * (3 - 2*t)
-        func interpolate(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b-a)*progress }
-        let frame = CGRect(x: interpolate(start.minX,end.minX), y: interpolate(start.minY,end.minY),
-                           width: interpolate(start.width,end.width), height: interpolate(start.height,end.height))
-        window.setFrame(frame, display: false)
-        window.alphaValue = interpolate(alpha, showing ? 1 : 0)
-        if t >= 1 {
-            stop()
-            if !showing { window.orderOut(nil); onBounds(nil) }
-        }
-    }
-
-    enum Drop { case none, hide, save(CGRect) }
+    enum Drop { case none, hide, save(frame: CGRect, rawDeltaX: CGFloat, originFrame: CGRect) }
     func drag(_ point: CGPoint, phase: NSEvent.EventType, screen: CGRect) -> Drop {
         if phase == .leftMouseDown {
-            stop()
+            animGeneration &+= 1
+            if let layer = container.layer {
+                layer.removeAllAnimations()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.transform = CATransform3DIdentity
+                layer.opacity = 1
+                CATransaction.commit()
+            }
             dragOrigin = point
             originFrame = window.frame
+            maxUpwardDy = 0
             return .none
         }
         guard let dragOrigin else { return .none }
         let dx = point.x - dragOrigin.x, dy = point.y - dragOrigin.y
+        maxUpwardDy = max(maxUpwardDy, dy)
         let frame = originFrame.offsetBy(dx: dx, dy: dy)
         let safe = ScreenBoundsGeometry.clampedFrame(for: frame.size, anchorCenter: frame.center, within: screen, margin: 10)
         func damp(_ v: CGFloat) -> CGFloat { v / (1 + abs(v)/32) }
         if phase == .leftMouseUp {
             self.dragOrigin = nil
             end = .zero
-            if dy < -65 && -dy > abs(dx) * 1.35 { return .hide }
-            if hypot(dx,dy) > 12 { return .save(safe) }
-            show(originFrame)
+            let outcome = KeyboardLayout.resolveDrag(
+                originFrame: originFrame,
+                delta: CGPoint(x: dx, y: dy),
+                maxUpwardDy: maxUpwardDy,
+                screen: screen
+            )
+            switch outcome {
+            case .hide:
+                return .hide
+            case .save(let saved):
+                if let layer = container.layer {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer.opacity = 1
+                    CATransaction.commit()
+                }
+                return .save(frame: saved, rawDeltaX: dx, originFrame: originFrame)
+            case .stay:
+                if let layer = container.layer {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer.opacity = 1
+                    CATransaction.commit()
+                }
+                window.setFrameOrigin(originFrame.origin)
+                end = originFrame
+            }
         } else {
-            let current = safe.offsetBy(dx: damp(frame.minX-safe.minX), dy: damp(frame.minY-safe.minY))
-            window.setFrame(current, display: false)
+            let current = safe.offsetBy(dx: damp(frame.minX - safe.minX), dy: damp(frame.minY - safe.minY))
+            window.setFrameOrigin(current.origin)
+            let startedAtBottom = originFrame.minY <= screen.minY + 28
+            let pullingToHide = startedAtBottom && maxUpwardDy < 24 && dy < -20 && -dy > abs(dx) * 1.65
+            let targetOpacity: Float = pullingToHide
+                ? Float(max(0.55, 1.0 - ((-dy - 20) / 68) * 0.45))
+                : 1.0
+            if let layer = container.layer, abs(layer.opacity - targetOpacity) > 0.01 {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.opacity = targetOpacity
+                CATransaction.commit()
+            }
         }
         return .none
     }

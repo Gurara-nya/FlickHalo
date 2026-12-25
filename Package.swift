@@ -24,7 +24,9 @@ let package = Package(
                 .linkedFramework("Speech"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("IOKit"),
-                .linkedFramework("Carbon")
+                .linkedFramework("Carbon"),
+                .linkedFramework("Metal"),
+                .linkedFramework("ServiceManagement")
             ]
         ),
         .executableTarget(

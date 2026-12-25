@@ -70,6 +70,8 @@ private struct GlassBand: View {
         Group {
             if opaque {
                 band.fill(Color(nsColor: .windowBackgroundColor))
+            } else if RenderPerformance.preferLightweightBackdrop {
+                band.fill(Color(nsColor: .windowBackgroundColor).opacity(scheme == .dark ? 0.88 : 0.92))
             } else if #available(macOS 26.0, *) {
                 band.fill(scheme == .dark ? Color.black.opacity(0.28) : .white.opacity(0.17))
                     .glassEffect(.regular, in: band)
@@ -78,14 +80,15 @@ private struct GlassBand: View {
             }
         }
         .overlay {
-            if !opaque {
+            if !opaque && !RenderPerformance.preferLightweightBackdrop {
                 band.fill(LinearGradient(colors: [.white.opacity(0.12), .clear, .black.opacity(0.065)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
             }
             band.stroke(LinearGradient(colors: [.white.opacity(0.72), .white.opacity(0.18), .white.opacity(0.42)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
+        .shadow(color: .black.opacity(RenderPerformance.preferLightweightBackdrop ? 0.08 : 0.15),
+                radius: RenderPerformance.preferLightweightBackdrop ? 2 : 5, y: 1.5)
     }
 }
 
@@ -118,12 +121,21 @@ struct OrbWheelView: View {
     @ViewState private var angle: CGFloat = 0
     @ViewState private var radius: CGFloat = 0
 
+    @MainActor private static var sharedPanel: NonActivatingPanel?
+    @MainActor private static var dismissGeneration: UInt64 = 0
+
     static func present(_ layout: OrbWheelLayout, feedback: OrbFeedback, above orb: NSWindow) -> NonActivatingPanel {
-        let panel = NonActivatingPanel(contentRect: layout.frame)
-        panel.ignoresMouseEvents = true
-        panel.animationBehavior = .none
-        panel.hasShadow = false
-        panel.isReleasedWhenClosed = false
+        dismissGeneration &+= 1
+        let panel = sharedPanel ?? {
+            let created = NonActivatingPanel(contentRect: layout.frame, useShadow: false)
+            created.ignoresMouseEvents = true
+            created.becomesKeyOnlyIfNeeded = false
+            created.animationBehavior = .none
+            created.isReleasedWhenClosed = false
+            sharedPanel = created
+            return created
+        }()
+        panel.alphaValue = 1
         panel.appearance = orb.appearance
         let host = NSHostingView(rootView: OrbWheelView(layout: layout, feedback: feedback))
         host.sizingOptions = []
@@ -134,15 +146,20 @@ struct OrbWheelView: View {
     }
 
     static func dismiss(_ panel: NSPanel) {
+        dismissGeneration &+= 1
+        let generation = dismissGeneration
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.orderOut(nil)
             return
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.16
+            context.duration = 0.14
             panel.animator().alphaValue = 0
         } completionHandler: {
-            Task { @MainActor in panel.orderOut(nil) }
+            Task { @MainActor in
+                guard generation == dismissGeneration else { return }
+                panel.orderOut(nil)
+            }
         }
     }
 

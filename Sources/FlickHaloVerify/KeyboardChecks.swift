@@ -151,5 +151,148 @@ private func interactionChecks() async -> [(Bool, String)] {
     session.enqueue(.glyph("a"),language:.english)
     await session.flush()
     expect(output.isEmpty && count == NSPasteboard.general.changeCount,"Permission or target loss causes no delivery or pasteboard write")
+    expect(
+        AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXWebArea", subrole: nil, explicitEditable: true,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: false
+        ),
+        "Editable AXWebArea contenteditable fields are accepted"
+    )
+    expect(
+        AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXTextArea", subrole: nil, explicitEditable: nil,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: true, hasCharacterCount: true
+        ),
+        "Chromium/Electron AXTextArea with selectable range is accepted"
+    )
+    expect(
+        !AXEditableClassifier.isEditable(
+            enabled: true, secure: true, role: "AXTextField", subrole: "AXSecureTextField", explicitEditable: true,
+            writableValue: true, writableSelectedText: true, writableSelectedRange: true, hasCharacterCount: true
+        ) && !AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXButton", subrole: nil, explicitEditable: true,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: false
+        ) && !AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXSlider", subrole: nil, explicitEditable: true,
+            writableValue: true, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: false
+        ) && !AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXTextField", subrole: nil, explicitEditable: nil, readOnly: true,
+            writableValue: true, writableSelectedText: true, writableSelectedRange: true, hasCharacterCount: true
+        ) && !AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXTextField", subrole: nil, explicitEditable: nil,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: true
+        ),
+        "Secure fields, interactive controls, and read-only text fields are never classified as editable"
+    )
+    expect(
+        AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXGroup", subrole: nil, explicitEditable: nil,
+            writableValue: false, writableSelectedText: true, writableSelectedRange: false, hasCharacterCount: false
+        ) && AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXGroup", subrole: nil, explicitEditable: nil,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: false,
+            writableSelectedTextMarkerRange: true
+        ) && AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXSearchField", subrole: nil, explicitEditable: nil,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: false
+        ) && AXEditableClassifier.isEditable(
+            enabled: true, secure: false, role: "AXTextArea", subrole: nil, explicitEditable: nil,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: true
+        ),
+        "Contenteditable containers, search fields, and Electron/Chromium text areas are accepted"
+    )
+
+    // Downward dragging and bottom positioning checks
+    let testScreen = CGRect(x: 0, y: 0, width: 1400, height: 850)
+    let midFloating = CGRect(x: 387, y: 380, width: 626, height: 278)
+    let draggedDown = KeyboardLayout.resolveDrag(originFrame: midFloating, delta: CGPoint(x: 0, y: -370), maxUpwardDy: 0, screen: testScreen)
+    let draggedDownOvershoot = KeyboardLayout.resolveDrag(originFrame: midFloating, delta: CGPoint(x: 0, y: -520), maxUpwardDy: 0, screen: testScreen)
+    if case .save(let movedFrame) = draggedDown, case .save(let clampedFrame) = draggedDownOvershoot {
+        expect(movedFrame.minY == 10 && clampedFrame.minY == 10, "Dragging downward from above moves keyboard to bottom instead of dismissing")
+    } else {
+        expect(false, "Dragging downward from above moves keyboard to bottom instead of dismissing")
+    }
+    let atBottom = CGRect(x: 387, y: 10, width: 626, height: 278)
+    expect(
+        KeyboardLayout.resolveDrag(originFrame: atBottom, delta: CGPoint(x: 4, y: -105), maxUpwardDy: 0, screen: testScreen) == .hide,
+        "Pulling straight down from the bottom edge dismisses keyboard"
+    )
+    expect(
+        KeyboardLayout.resolveDrag(originFrame: atBottom, delta: CGPoint(x: 0, y: -105), maxUpwardDy: 40, screen: testScreen) != .hide,
+        "Dragging up then back down does not accidentally dismiss keyboard"
+    )
+    let dockedOrigin = CGRect(x: 105, y: 260, width: 1190, height: 350)
+    let dockedAtBottom = CGRect(x: 105, y: 10, width: 1190, height: 350)
+    let converted = KeyboardLayout.floatingDestination(
+        from: dockedAtBottom, rawDeltaX: 0, originFrame: dockedOrigin,
+        floatingSize: CGSize(width: 626, height: 278), in: testScreen
+    )
+    expect(converted.minY == 10, "Dragging a docked keyboard to the bottom places floating keyboard at the bottom")
+    let userBottomFloating = KeyboardLayout.panel(
+        in: testScreen, floating: true, scale: 1, position: CGPoint(x: 0.5, y: 0.0),
+        avoiding: CGRect(x: 500, y: 120, width: 20, height: 20)
+    )
+    expect(userBottomFloating.minY == 10, "Manual floating keyboard position is preserved instead of jumping away")
+    let dockedWithGiantEditor = KeyboardLayout.panel(
+        in: testScreen, floating: false, scale: 1, position: nil,
+        avoiding: CGRect(x: 100, y: 40, width: 1200, height: 600)
+    )
+    expect(dockedWithGiantEditor.minY == 10, "Docked keyboard stays at bottom instead of avoiding a full-window multiline editor")
+
+    var focusGate = KeyboardGate()
+    focusGate.hardware = true
+    expect(focusGate.begin(.focusChange) == nil, "Physical keyboard suppresses focus-change auto-open")
+    focusGate.hardware = false
+    focusGate.automatic = false
+    expect(focusGate.begin(.focusChange) == nil, "Manual-only mode suppresses focus-change auto-open")
+    focusGate.automatic = true
+    expect(focusGate.begin(.focusChange) != nil, "Automatic mode allows focus-change auto-open")
+
+    // Secure direct input, ASCII virtual keycode map, key flicks, 2D scrub, and symbol drawer checks
+    expect(
+        AXEditableClassifier.isEditable(
+            enabled: true, secure: true, role: "AXTextField", subrole: "AXSecureTextField", explicitEditable: true,
+            writableValue: true, writableSelectedText: true, writableSelectedRange: true, hasCharacterCount: true,
+            allowSecure: true
+        ) && !AXEditableClassifier.isEditable(
+            enabled: true, secure: true, role: "AXButton", subrole: nil, explicitEditable: true,
+            writableValue: false, writableSelectedText: false, writableSelectedRange: false, hasCharacterCount: false,
+            allowSecure: true
+        ),
+        "Secure direct mode accepts AXSecureTextField while still rejecting interactive controls"
+    )
+    let asciiSamples = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_=+[]{}|\\;:'\",.<>/?`~ "
+    expect(
+        asciiSamples.allSatisfy { MacActionExecutor.mapASCIICharToKey($0) != nil } &&
+        MacActionExecutor.mapASCIICharToKey("你") == nil,
+        "All printable US-ASCII password/coding characters map to virtual keycodes"
+    )
+    expect(
+        KeyboardLayout.flickGlyph(for: .glyph("q"), chinese: true) == "1" &&
+        KeyboardLayout.flickGlyph(for: .glyph("p"), chinese: false) == "0" &&
+        KeyboardLayout.flickGlyph(for: .glyph("a"), chinese: false) == "@" &&
+        KeyboardLayout.flickGlyph(for: .glyph("d"), chinese: true) == "¥" &&
+        KeyboardLayout.flickGlyph(for: .glyph("d"), chinese: false) == "$" &&
+        KeyboardLayout.flickGlyph(for: .glyph("。"), chinese: true) == "？" &&
+        KeyboardLayout.flickGlyph(for: .glyph("."), chinese: false) == "?",
+        "Key flicks map top row to digits and lower rows to Chinese/English punctuation"
+    )
+    expect(
+        SymbolCategory.allCases.allSatisfy { !KeyboardLayout.symbolItems(for: $0).isEmpty } &&
+        KeyboardLayout.symbolItems(for: .common).contains(where: { $0.face == .symbolPair("“", "”") }) &&
+        KeyboardLayout.symbolItems(for: .coding).contains(where: { $0.label == "=>" }) &&
+        KeyboardLayout.symbolItems(for: .controls).contains(where: { $0.face == .escape }),
+        "Categorized symbol drawer covers common pairs, coding operators, math, marks, emoji, and control keys"
+    )
+    expect(
+        AXEditableClassifier.isSystemProtectedBundle("com.apple.SecurityAgent") &&
+        AXEditableClassifier.isSystemProtectedBundle("com.apple.LocalAuthentication.UIAgent") &&
+        !AXEditableClassifier.isSystemProtectedBundle("com.apple.Safari"),
+        "System-protected privileged auth agents are distinguished from regular apps"
+    )
+    var scrub2D = KeyTracking()
+    scrub2D.begin(.space, x: 100, y: 100)
+    let move2D = scrub2D.scrub2D(CGPoint(x: 126, y: 74))
+    expect(move2D.dx == 2 && move2D.dy == -1 && scrub2D.end() == nil, "2D spacebar scrub moves cursor horizontally and vertically")
     return result
 }

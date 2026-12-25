@@ -2,8 +2,9 @@ import Foundation
 
 package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
     case copy, paste, cut, selectAll, undo, redo
-    case keyboard, touchKeyboard, draft, snippets, askAI
-    case scrollUp, scrollDown, backspace, escape
+    case returnKey, shiftReturn, tab, space, backspace, forwardDelete, escape
+    case keyboard, touchKeyboard, systemKeyboard, draft, snippets, askAI
+    case scrollUp, scrollDown, missionControl, screenshot
 
     package var id: Self { self }
 
@@ -15,15 +16,23 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
         case .selectAll: "全选"
         case .undo: "撤销"
         case .redo: "重做"
+        case .returnKey: "回车"
+        case .shiftReturn: "换行"
+        case .tab: "Tab"
+        case .space: "空格"
+        case .backspace: "退格"
+        case .forwardDelete: "前删"
+        case .escape: "Esc"
         case .keyboard: "快捷键"
         case .touchKeyboard: "触控键盘"
+        case .systemKeyboard: "系统键盘"
         case .draft: "草稿"
         case .snippets: "短语"
         case .askAI: "问 AI"
         case .scrollUp: "上滚"
         case .scrollDown: "下滚"
-        case .backspace: "退格"
-        case .escape: "Esc"
+        case .missionControl: "调度中心"
+        case .screenshot: "截图"
         }
     }
 
@@ -35,15 +44,23 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
         case .selectAll: "selection.pin.in.out"
         case .undo: "arrow.uturn.backward"
         case .redo: "arrow.uturn.forward"
+        case .returnKey: "return"
+        case .shiftReturn: "arrow.turn.down.left"
+        case .tab: "arrow.right.to.line"
+        case .space: "space"
+        case .backspace: "delete.left"
+        case .forwardDelete: "delete.right"
+        case .escape: "escape"
         case .keyboard: "command.square"
         case .touchKeyboard: "keyboard"
+        case .systemKeyboard: "accessibility"
         case .draft: "square.and.pencil"
         case .snippets: "bookmark"
         case .askAI: "sparkles"
         case .scrollUp: "chevron.up.2"
         case .scrollDown: "chevron.down.2"
-        case .backspace: "delete.left"
-        case .escape: "escape"
+        case .missionControl: "rectangle.3.group"
+        case .screenshot: "viewfinder"
         }
     }
 
@@ -51,6 +68,7 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
         case key(MacActionExecutor.TouchKeyAction)
         case panel(PodTab)
         case toggleKeyboard
+        case toggleSystemKeyboard
     }
 
     var destination: Destination {
@@ -61,15 +79,23 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
         case .selectAll: .key(.selectAll)
         case .undo: .key(.undo)
         case .redo: .key(.redo)
+        case .returnKey: .key(.returnKey)
+        case .shiftReturn: .key(.shiftReturn)
+        case .tab: .key(.tab)
+        case .space: .key(.space)
+        case .backspace: .key(.backspace)
+        case .forwardDelete: .key(.forwardDelete)
+        case .escape: .key(.escape)
         case .touchKeyboard: .toggleKeyboard
+        case .systemKeyboard: .toggleSystemKeyboard
         case .keyboard: .panel(.keystrip)
         case .draft: .panel(.voice)
         case .snippets: .panel(.snippets)
         case .askAI: .panel(.askAI)
         case .scrollUp: .key(.scrollUp)
         case .scrollDown: .key(.scrollDown)
-        case .backspace: .key(.backspace)
-        case .escape: .key(.escape)
+        case .missionControl: .key(.missionControl)
+        case .screenshot: .key(.interactiveScreenshot)
         }
     }
 }
@@ -115,14 +141,31 @@ package struct OrbHotkey: Codable, Hashable, Sendable {
     package var name = ""
     package init() {}
 
-    static let specialKeys = ["Left", "Right", "Up", "Down", "Space", "Tab", "Return", "Escape", "Backspace"]
-    static let keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".map(String.init) + specialKeys
+    package static let specialKeys = ["Return", "Tab", "Space", "Escape", "Backspace", "ForwardDelete", "Left", "Right", "Up", "Down"]
+    package static let keys = specialKeys + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".map(String.init)
     package var valid: Bool {
-        (command || option || control || shift) && Self.keys.contains(key)
+        let hasModifier = command || option || control || shift
+        return (hasModifier || Self.specialKeys.contains(key)) && Self.keys.contains(key)
+    }
+    package static func pickerLabel(for key: String) -> String {
+        switch key {
+        case "Return": "Return (回车 ↩)"
+        case "Tab": "Tab (制表 ⇥)"
+        case "Space": "Space (空格 ␣)"
+        case "Escape": "Escape (Esc ⎋)"
+        case "Backspace": "Backspace (退格 ⌫)"
+        case "ForwardDelete": "ForwardDelete (前删 ⌦)"
+        case "Left": "Left (左 ←)"
+        case "Right": "Right (右 →)"
+        case "Up": "Up (上 ↑)"
+        case "Down": "Down (下 ↓)"
+        default: key
+        }
     }
     var display: String {
         let symbol = ["Left": "←", "Right": "→", "Up": "↑", "Down": "↓", "Space": "␣",
-                      "Tab": "⇥", "Return": "↩", "Escape": "⎋", "Backspace": "⌫"][key] ?? key
+                      "Tab": "⇥", "Return": "↩", "Escape": "⎋", "Backspace": "⌫",
+                      "ForwardDelete": "⌦"][key] ?? key
         return [control ? "⌃" : "", option ? "⌥" : "", shift ? "⇧" : "", command ? "⌘" : "", symbol].joined()
     }
 }
@@ -132,8 +175,8 @@ package enum OrbShortcut: Codable, Hashable, Sendable {
     case application(OrbApplication)
     case hotkey(OrbHotkey)
 
-    // Clockwise from twelve o'clock. Existing positions are kept on the inner ring.
-    package static let defaults: [Self] = [.copy, .cut, .redo, .touchKeyboard, .paste, .draft, .undo, .selectAll].map {
+    // Clockwise from twelve o'clock. Slot 5 defaults to Return for quick copy -> paste -> send flows.
+    package static let defaults: [Self] = [.copy, .cut, .redo, .touchKeyboard, .paste, .returnKey, .undo, .selectAll].map {
         .command($0)
     }
     package static let outerDefaults: [Self] = [

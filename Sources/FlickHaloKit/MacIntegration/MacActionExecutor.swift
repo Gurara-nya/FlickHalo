@@ -11,19 +11,21 @@ public enum MacActionExecutor {
     // MARK: - Low-Level CGEvent Keystroke, Scroll & Right-Click Posting
 
     public nonisolated static func postKeyStroke(keyCode: CGKeyCode, flags: CGEventFlags = []) {
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        // Use an isolated private event source and session tap so synthetic modifier
+        // flags (especially Command) never mutate global HID modifier state and get stuck.
+        guard let source = CGEventSource(stateID: .privateState),
               let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return
         }
         keyDown.flags = flags
-        keyUp.flags = flags
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
+        keyUp.flags = []
+        keyDown.post(tap: .cgSessionEventTap)
+        keyUp.post(tap: .cgSessionEventTap)
     }
 
     public nonisolated static func postScrollWheel(deltaPixelsY: Int32) {
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        guard let source = CGEventSource(stateID: .privateState),
               let scroll = CGEvent(
                 scrollWheelEvent2Source: source,
                 units: .pixel,
@@ -34,18 +36,21 @@ public enum MacActionExecutor {
               ) else {
             return
         }
-        scroll.post(tap: .cghidEventTap)
+        scroll.flags = []
+        scroll.post(tap: .cgSessionEventTap)
     }
 
     public nonisolated static func postRightClickAtCurrentCursor() {
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        guard let source = CGEventSource(stateID: .privateState),
               let currentPos = CGEvent(source: nil)?.location,
               let rightDown = CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: currentPos, mouseButton: .right),
               let rightUp = CGEvent(mouseEventSource: source, mouseType: .rightMouseUp, mouseCursorPosition: currentPos, mouseButton: .right) else {
             return
         }
-        rightDown.post(tap: .cghidEventTap)
-        rightUp.post(tap: .cghidEventTap)
+        rightDown.flags = []
+        rightUp.flags = []
+        rightDown.post(tap: .cgSessionEventTap)
+        rightUp.post(tap: .cgSessionEventTap)
     }
 
     // MARK: - Local Zero-Latency Deterministic Voice Command Matcher
@@ -475,6 +480,7 @@ public enum MacActionExecutor {
             ",": kVK_ANSI_Comma, ".": kVK_ANSI_Period, ";": kVK_ANSI_Semicolon,
             "'": kVK_ANSI_Quote, "/": kVK_ANSI_Slash, "-": kVK_ANSI_Minus,
             "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket, "=": kVK_ANSI_Equal,
+            "\\": kVK_ANSI_Backslash, "`": kVK_ANSI_Grave,
             "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D,
             "e": kVK_ANSI_E, "f": kVK_ANSI_F, "g": kVK_ANSI_G, "h": kVK_ANSI_H,
             "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L,
@@ -494,5 +500,32 @@ public enum MacActionExecutor {
         ]
         guard let code = table[key.lowercased()] else { return nil }
         return CGKeyCode(code)
+    }
+
+    /// Maps every printable US-ASCII character (including uppercase and shifted symbols)
+    /// to its hardware virtual keycode + flags for reliable password/terminal direct input.
+    package static func mapASCIICharToKey(_ char: Character) -> (CGKeyCode, CGEventFlags)? {
+        guard let scalar = char.unicodeScalars.first, char.unicodeScalars.count == 1, scalar.isASCII else { return nil }
+        let s = String(char)
+        if let lower = s.first, lower.isASCII && lower.isLetter {
+            let isUpper = lower.isUppercase
+            guard let code = mapKeyNameToCode(s.lowercased()) else { return nil }
+            return (code, isUpper ? .maskShift : [])
+        }
+        if let code = mapKeyNameToCode(s) {
+            return (code, [])
+        }
+        let shifted: [Character: Int] = [
+            "!": kVK_ANSI_1, "@": kVK_ANSI_2, "#": kVK_ANSI_3, "$": kVK_ANSI_4, "%": kVK_ANSI_5,
+            "^": kVK_ANSI_6, "&": kVK_ANSI_7, "*": kVK_ANSI_8, "(": kVK_ANSI_9, ")": kVK_ANSI_0,
+            "_": kVK_ANSI_Minus, "+": kVK_ANSI_Equal, "{": kVK_ANSI_LeftBracket, "}": kVK_ANSI_RightBracket,
+            "|": kVK_ANSI_Backslash, ":": kVK_ANSI_Semicolon, "\"": kVK_ANSI_Quote,
+            "<": kVK_ANSI_Comma, ">": kVK_ANSI_Period, "?": kVK_ANSI_Slash, "~": kVK_ANSI_Grave
+        ]
+        if let code = shifted[char] {
+            return (CGKeyCode(code), .maskShift)
+        }
+        if char == " " { return (CGKeyCode(kVK_Space), []) }
+        return nil
     }
 }

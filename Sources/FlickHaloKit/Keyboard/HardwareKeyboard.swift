@@ -57,8 +57,12 @@ final class HardwareKeyboardMonitor {
 
     private func refresh() {
         let cover = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiKeyboard"))
-        let osk = FileManager.default.fileExists(atPath: "/Library/LaunchAgents/org.erhai.osk.plist")
+        let oskInstalled = FileManager.default.fileExists(atPath: "/Library/LaunchAgents/org.erhai.osk.plist")
+            || FileManager.default.fileExists(atPath: "/System/Library/LaunchAgents/org.erhai.osk.plist")
             || FileManager.default.fileExists(atPath: "/usr/local/bin/erhai-osk")
+            || FileManager.default.fileExists(atPath: "/opt/erhai/libexec/erhai-osk")
+        let systemVirtualKeyboardOn = UserDefaults(suiteName: "com.apple.universalaccess")?.bool(forKey: "virtualKeyboardOnOff") ?? false
+        let osk = oskInstalled && systemVirtualKeyboardOn
         var connected = false
         if cover != 0 {
             defer { IOObjectRelease(cover) }
@@ -85,7 +89,7 @@ final class HardwareKeyboardMonitor {
                 guard number("PrimaryUsage") == 6 else { continue }
                 if KeyboardHardware.physical(page: number("PrimaryUsagePage"), usage: 6, builtIn: number("Built-In") != 0,
                     transport: string("Transport"), vendor: number("VendorID"), product: number("ProductID"),
-                    name: string("Product"), tablet: cover != 0 || osk) { connected = true }
+                    name: string("Product"), tablet: cover != 0 || oskInstalled) { connected = true }
             }
         }
         changed(connected, osk)

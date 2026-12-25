@@ -5,6 +5,24 @@ extension CGRect {
     var center: CGPoint { CGPoint(x: midX, y: midY) }
 }
 
+/// Value-equality wrapper for AppKit `NSTouch.identity` (which must be compared via `isEqual:`,
+/// not pointer identity `ObjectIdentifier`).
+struct TouchIdentityKey: Hashable {
+    private let identity: any NSObjectProtocol & NSCopying
+
+    init(_ identity: any NSObjectProtocol & NSCopying) {
+        self.identity = identity
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.identity.isEqual(rhs.identity)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(identity.hash)
+    }
+}
+
 public enum ScreenBoundsGeometry {
     public static func clampedFrame(
         for targetSize: CGSize,
@@ -31,7 +49,7 @@ public enum ScreenBoundsGeometry {
 public final class NonActivatingPanel: NSPanel {
     public var allowKeyFocusTemporarily: Bool = false
 
-    public init(contentRect: NSRect) {
+    public init(contentRect: NSRect, useShadow: Bool = true) {
         super.init(
             contentRect: contentRect,
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -44,7 +62,7 @@ public final class NonActivatingPanel: NSPanel {
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         self.isOpaque = false
         self.backgroundColor = .clear
-        self.hasShadow = true
+        self.hasShadow = useShadow && !RenderPerformance.preferLightweightBackdrop
         self.hidesOnDeactivate = false
         self.becomesKeyOnlyIfNeeded = true
         self.isMovableByWindowBackground = false
@@ -55,14 +73,18 @@ public final class NonActivatingPanel: NSPanel {
     /// microphone startup. Animate the frame asynchronously with the content.
     func transition(to target: CGRect, animated: Bool = true) {
         guard frame != target else { return }
-        guard animated, isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            setFrame(target, display: true)
+        if !animated || !isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if frame.size == target.size {
+                setFrameOrigin(target.origin)
+            } else {
+                setFrame(target, display: true)
+            }
             return
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = target.width < frame.width ? 0.23 : 0.29
+            context.duration = target.width < frame.width ? 0.21 : 0.25
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.78, 0.22, 1)
-            animator().setFrame(target, display: true)
+            animator().setFrame(target, display: !RenderPerformance.preferLightweightBackdrop)
         }
     }
 

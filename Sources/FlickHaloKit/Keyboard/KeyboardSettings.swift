@@ -9,11 +9,14 @@ final class KeyboardPreferences {
     var automatic: Bool { didSet { defaults.set(automatic, forKey: "keyboard.auto"); changed() } }
     var respectHardware: Bool { didSet { defaults.set(respectHardware, forKey: "keyboard.hardware"); changed() } }
     var paste: Bool { didSet { defaults.set(paste, forKey: "keyboard.paste") } }
+    var allowSecureInput: Bool { didSet { defaults.set(allowSecureInput, forKey: "keyboard.secureDirect"); changed() } }
+    var keyFlicks: Bool { didSet { defaults.set(keyFlicks, forKey: "keyboard.flicks"); changed() } }
     var language: KeyboardLanguage { didSet { defaults.set(language.rawValue, forKey: "keyboard.language"); changed() } }
     var floating: Bool { didSet { defaults.set(floating, forKey: "keyboard.float"); changed() } }
     var connected = false
     var coexist = false
     var visible = false
+    var systemKeyboardActive = false
     var notice = ""
 
     init(defaults: UserDefaults = .standard) {
@@ -21,6 +24,8 @@ final class KeyboardPreferences {
         automatic = defaults.object(forKey: "keyboard.auto") as? Bool ?? true
         respectHardware = defaults.object(forKey: "keyboard.hardware") as? Bool ?? true
         paste = defaults.bool(forKey: "keyboard.paste")
+        allowSecureInput = defaults.object(forKey: "keyboard.secureDirect") as? Bool ?? true
+        keyFlicks = defaults.object(forKey: "keyboard.flicks") as? Bool ?? true
         floating = defaults.bool(forKey: "keyboard.float")
         language = KeyboardLanguage(rawValue: defaults.string(forKey: "keyboard.language") ?? "") ?? .chinese
     }
@@ -46,6 +51,7 @@ struct KeyboardSettings: View {
     @Bindable var coordinator: AppCoordinator
     @ViewState private var sample = ""
     @ViewState private var confirmReset = false
+    @FocusState private var sampleFocused: Bool
     var body: some View {
         let keyboard = coordinator.keyboard
         @Bindable var prefs = keyboard.preferences
@@ -74,10 +80,23 @@ struct KeyboardSettings: View {
                 ForEach(KeyboardLanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             Toggle("紧凑浮动", isOn: $prefs.floating)
+            Toggle("字母键下滑输数字与符号", isOn: $prefs.keyFlicks)
+            Toggle("允许密码框安全直输", isOn: $prefs.allowSecureInput)
             Toggle("兼容粘贴（临时使用剪贴板）", isOn: $prefs.paste)
             TextField("测试输入框", text: $sample, prompt: Text("点这里，试试 nihao"))
+                .focused($sampleFocused)
             HStack {
-                Button(prefs.visible ? "收起键盘" : "显示键盘") { keyboard.toggle() }
+                Button(prefs.visible ? "收起键盘" : "显示键盘") {
+                    if !prefs.visible {
+                        sampleFocused = true
+                        Task { @MainActor in
+                            await Task.yield()
+                            keyboard.toggle()
+                        }
+                    } else {
+                        keyboard.toggle()
+                    }
+                }
                 Button("恢复键盘位置") { prefs.reset() }
                 Spacer()
                 Button("清除本机词频…") { confirmReset = true }
@@ -87,11 +106,16 @@ struct KeyboardSettings: View {
             }
             if !prefs.notice.isEmpty { Text(prefs.notice).foregroundStyle(.secondary) }
         } footer: {
-            Text("简体拼音可离线组词。系统直通由 macOS 显示候选。仅当目标应用不接受直接输入时开启兼容粘贴。")
+            Text("简体拼音可离线组词。安全直输模式会自动绕过拼音词库与剪贴板，仅发送虚拟按键。字母键向下轻滑可直接输入右上角数字或符号，点工具栏表情图标可展开分类符号与常用按键面板。")
         }
         Section {
-            if prefs.coexist { Text("检测到 erhai-osk，系统键盘可能自动重开。轻环保留系统服务，请按需手动呼出轻环。") }
-            Button("打开系统辅助功能键盘设置…") { TouchKeyboardController.systemKeyboard() }
-        } footer: { Text("登录、锁屏和密码框请使用系统键盘。") }
+            if prefs.coexist { Text("检测到 erhai-osk 与系统键盘同时启用，若发生重叠请按需关闭系统键盘。") }
+            HStack {
+                Button(prefs.systemKeyboardActive ? "关闭系统辅助功能键盘" : "打开系统辅助功能键盘") {
+                    keyboard.toggleSystemKeyboard()
+                }
+                Button("打开系统设置…") { TouchKeyboardController.systemKeyboard() }
+            }
+        } footer: { Text("一键直接开关系统辅助功能键盘（无需跳转设置）。锁屏界面与系统级管理员授权弹窗可使用此按钮临时切出系统键盘。") }
     }
 }

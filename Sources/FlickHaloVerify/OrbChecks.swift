@@ -43,8 +43,28 @@ func orbPositionChecks(store: CredentialStore) -> [(Bool, String)] {
     defaults.set(try? JSONEncoder().encode(legacy), forKey: "flickhalo.orbShortcuts")
     let migrated = AppSettings(defaults: defaults, credentialStore: store).orbWheel
     let missing = OrbApplication(bundleID: "example.invalid.not-found", path: "/System/Applications/Calculator.app", name: "Missing")
+    var soloReturn = OrbHotkey()
+    soloReturn.key = "Return"
+    soloReturn.command = false
+    var soloForwardDelete = OrbHotkey()
+    soloForwardDelete.key = "ForwardDelete"
+    soloForwardDelete.command = false
+    var bareLetter = OrbHotkey()
+    bareLetter.key = "A"
+    bareLetter.command = false
+    let newCommands: [OrbCommand] = [.returnKey, .shiftReturn, .tab, .space, .forwardDelete, .systemKeyboard, .missionControl, .screenshot]
+    let agentPlist = LaunchAtLogin.launchAgentDictionary(bundlePath: "/Applications/FlickHalo.app")
+    let agentArgs = agentPlist["ProgramArguments"] as? [String] ?? []
+    let agentValid = (agentPlist["Label"] as? String) == "io.github.gurara-nya.FlickHalo"
+        && agentArgs == ["/usr/bin/open", "-a", "/Applications/FlickHalo.app"]
+        && (agentPlist["RunAtLoad"] as? Bool) == true
     return [(updated.orbMoveDelay == 0.7 && custom[0] == .command(.paste) && custom[4] == .command(.copy) && custom[7] == .command(.snippets) && Set(custom.prefix(8)).count == 8,
              "Custom commands swap existing slots and persist with the hold delay"),
+            (OrbShortcut.defaults[5] == .command(.returnKey) && newCommands.allSatisfy { OrbCommand.allCases.contains($0) },
+             "Default inner ring puts Return in slot 5 and exposes standalone key/system orb commands"),
+            (soloReturn.valid && soloForwardDelete.valid && !bareLetter.valid,
+             "Custom orb keys allow standalone special keys while rejecting bare letters"),
+            (agentValid, "Launch-at-login fallback LaunchAgent plist targets the app bundle cleanly"),
             (custom[8] == .command(.paste) && custom[9] == launch && custom[13] == .hotkey(hotkey) && hotkey.valid,
              "Application and custom key assignments persist without changing the inner ring"),
             (!updated.orbWheel.outerEnabled && updated.orbWheel.cancelDistance == .far && updated.orbWheel.activeSlots.count == 8,

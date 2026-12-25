@@ -18,8 +18,13 @@ public struct TouchKeystripView: View {
                     if !coordinator.keyboard.active { coordinator.keyboard.toggle() }
                     coordinator.collapseToOrb()
                 } label: {
-                    Image(systemName: "keyboard").frame(width: 39,height: 34)
+                    Image(systemName: "keyboard").frame(width: 39, height: 34)
                 }.buttonStyle(TouchStyle(tone: .subtle)).help("返回触控键盘")
+                Button {
+                    coordinator.keyboard.toggleSystemKeyboard()
+                } label: {
+                    Image(systemName: "accessibility").frame(width: 36, height: 34)
+                }.buttonStyle(TouchStyle(tone: coordinator.keyboard.isSystemKeyboardEnabled ? .primary : .subtle)).help("一键开关系统辅助功能键盘")
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(coordinator.focusMonitor.recentApps) { app in
@@ -67,6 +72,7 @@ public struct TouchKeystripView: View {
             .animation(reduceMotion ? nil : FlickHaloMotion.fade, value: coordinator.keystripCategory)
         }
         .frame(maxHeight: .infinity)
+        .onAppear { _ = coordinator.keyboard.refreshSystemKeyboardState() }
     }
 
     private var editingGrid: some View {

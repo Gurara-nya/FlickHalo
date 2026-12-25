@@ -1,10 +1,38 @@
 import AppKit
 import QuartzCore
 
-/// One first-mouse tracking surface. Key gaps are part of the neighboring hit
-/// rectangles and the originally touched candidate is versioned until release.
+/// One first-mouse tracking surface with cached resting layer, dirty-rect partial
+/// invalidation, and two-finger rollover for smooth tablet typing.
 @MainActor
 final class KeySurface: NSView {
+    struct LayoutCacheKey: Equatable {
+        let width: Int
+        let height: Int
+        let page: Int
+        let chinese: Bool
+        let shifted: Bool
+    }
+
+    struct SurfaceCacheKey: Equatable {
+        let width: Int
+        let height: Int
+        let scale: Int
+        let page: Int
+        let language: KeyboardLanguage
+        let shifted: Bool
+        let caps: Bool
+        let command: Bool
+        let dark: Bool
+        let strong: Bool
+        let solid: Bool
+        let scrubbed: Bool
+        let hasComposition: Bool
+        let expanded: Bool
+        let symbolDrawer: Bool
+        let secureMode: Bool
+        let keyFlicks: Bool
+    }
+
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -12,31 +40,45 @@ final class KeySurface: NSView {
 
     var action: (KeyFace) -> Void = { _ in }
     var handle: (CGPoint, NSEvent.EventType) -> Void = { _, _ in }
+    var onTouchActivity: () -> Void = {}
     var language = KeyboardLanguage.chinese
     var floating = false
+    var secureMode = false
+    var keyFlicks = true
     var page = 0
     var modifiers = KeyboardModifiers()
     var message = ""
     var composition = Composition()
     var revision: UInt64 = 0
     var expanded = false
+    var symbolDrawer = false
+    var symbolCategory: SymbolCategory = .common
+    var activeFlick: String?
     var scroll: CGFloat = 0
     var scrollMax: CGFloat = 0
     var candidateViewport = CGRect.zero
-    var cells = [KeyCell]()
+    var toolbarCells = [KeyCell]()
     var touch = KeyTracking()
     var released = [KeyFace: CFTimeInterval]()
+    var restingCache: (key: SurfaceCacheKey, image: CGImage)?
+    private var layoutCache: (key: LayoutCacheKey, cells: [KeyCell])?
     private var repeatTask: Task<Void, Never>?
     private var flash: CADisplayLink?
+    private var pressOrigin: CGPoint?
     private var dragStart: CGPoint?
     private var scrollStart: CGFloat = 0
     private var swiping = false
     private var moving = false
     private var deferred: (Composition, UInt64)?
-    private var direct = [ObjectIdentifier: (face: KeyFace, used: Bool)]()
+    private var direct = [TouchIdentityKey: (face: KeyFace, used: Bool)]()
+    private var activeDirectID: TouchIdentityKey?
+    private var activeDirectPoint: CGPoint = .zero
+    private var movingDirectID: TouchIdentityKey?
+    private var lastMovingPoint: CGPoint?
     private var usingDirect = false
-    private var directShift = false
-    private var directCommand = false
+    private var lastDirectEndTime: CFTimeInterval = 0
+    private var directShift: Bool { direct.values.contains { $0.face == .shift } }
+    private var directCommand: Bool { direct.values.contains { $0.face == .command } }
     var shifted: Bool { modifiers.shift || directShift }
     var command: Bool { modifiers.command || directCommand }
 
@@ -51,72 +93,148 @@ final class KeySurface: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    func cachedKeys() -> [KeyCell] {
+        let effectiveChinese = language == .chinese && !secureMode
+        let key = LayoutCacheKey(
+            width: Int(bounds.width.rounded()),
+            height: Int(bounds.height.rounded()),
+            page: page,
+            chinese: effectiveChinese,
+            shifted: shifted
+        )
+        if let layoutCache, layoutCache.key == key {
+            return layoutCache.cells
+        }
+        let cells = KeyboardLayout.keys(size: bounds.size, page: page, chinese: effectiveChinese, shifted: shifted)
+        layoutCache = (key, cells)
+        return cells
+    }
+
+    func rect(for face: KeyFace) -> CGRect? {
+        if let cell = cachedKeys().first(where: { $0.face == face }) {
+            return cell.rect
+        }
+        return toolbarCells.first(where: { $0.face == face })?.rect
+    }
+
+    func invalidateFace(_ face: KeyFace?) {
+        guard let face else { return }
+        if let r = rect(for: face) {
+            setNeedsDisplay(r.insetBy(dx: -4, dy: -4))
+        } else {
+            needsDisplay = true
+        }
+    }
+
+    private func invalidateHeader() {
+        let h = (expanded || symbolDrawer) ? (cachedKeys().last?.rect.minY ?? bounds.height) : KeyboardLayout.top(bounds.size)
+        setNeedsDisplay(CGRect(x: 0, y: 0, width: bounds.width, height: h + 4))
+    }
+
     func update(_ value: Composition, revision: UInt64) {
         if dragStart != nil {
             deferred = (value, revision)
             return
         }
+        let wasComposing = !composition.raw.isEmpty
+        let nowComposing = !value.raw.isEmpty
+        let wasExpanded = expanded
+        let wasDrawer = symbolDrawer
         if value.raw != composition.raw || value.words != composition.words { scroll = 0; expanded = false }
+        if nowComposing && symbolDrawer { symbolDrawer = false }
         self.composition = value
         self.revision = revision
-        needsDisplay = true
+        if wasComposing != nowComposing || wasExpanded != expanded || wasDrawer != symbolDrawer {
+            needsDisplay = true
+        } else {
+            invalidateHeader()
+        }
     }
 
     func cancel() {
         repeatTask?.cancel()
         repeatTask = nil
         touch.cancel()
+        pressOrigin = nil
+        activeFlick = nil
         dragStart = nil
         deferred = nil
         moving = false
         usingDirect = false
+        activeDirectID = nil
+        movingDirectID = nil
+        lastMovingPoint = nil
         direct.removeAll()
-        directShift = false
-        directCommand = false
         modifiers = .init()
         released.removeAll()
         flash?.invalidate()
         flash = nil
         expanded = false
+        symbolDrawer = false
         scroll = 0
         needsDisplay = true
     }
 
     private func hit(_ point: CGPoint) -> KeyFace? {
         guard bounds.contains(point) else { return nil }
-        if point.y >= KeyboardLayout.top(bounds.size), !expanded {
-            return KeyboardLayout.keys(size: bounds.size, page: page, chinese: language == .chinese, shifted: shifted)
-                .first { $0.rect.contains(point) }?.face
+        if point.y >= KeyboardLayout.top(bounds.size), !expanded, !symbolDrawer {
+            return cachedKeys().first { $0.rect.contains(point) }?.face
         }
-        return cells.first { cell in
+        if (expanded || symbolDrawer), let bottom = cachedKeys().last?.rect.minY, point.y >= bottom {
+            return cachedKeys().first { $0.rect.minY >= bottom && $0.rect.contains(point) }?.face
+        }
+        return toolbarCells.first { cell in
             if case .candidate = cell.face, !candidateViewport.contains(point) { return false }
+            if symbolDrawer {
+                switch cell.face {
+                case .symbolCategory, .symbolDrawer, .erase:
+                    return cell.rect.contains(point)
+                default:
+                    return candidateViewport.contains(point) && cell.rect.contains(point)
+                }
+            }
             return cell.rect.contains(point)
         }?.face
     }
 
     private func pulse(_ face: KeyFace?) {
-        if let face {
-            released[face] = CACurrentMediaTime()
-            if flash == nil {
-                let link = displayLink(target: self, selector: #selector(tick))
-                flash = link
-                link.add(to: .main, forMode: .common)
-            }
+        guard let face else { return }
+        released[face] = CACurrentMediaTime()
+        invalidateFace(face)
+        if flash == nil {
+            let link = displayLink(target: self, selector: #selector(tick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            flash = link
+            link.add(to: .main, forMode: .common)
         }
-        needsDisplay = true
     }
 
     @objc private func tick() {
         let now = CACurrentMediaTime()
+        var dirty = CGRect.null
+        for face in released.keys {
+            if let r = rect(for: face) {
+                dirty = dirty.union(r.insetBy(dx: -4, dy: -4))
+            }
+        }
         released = released.filter { now - $0.value < 0.11 }
-        needsDisplay = true
+        if !dirty.isNull {
+            setNeedsDisplay(dirty)
+        }
         if released.isEmpty { flash?.invalidate(); flash = nil }
     }
 
+    private func isHandlePoint(_ point: CGPoint) -> Bool {
+        if point.y < KeyboardLayout.handle(bounds.size) { return true }
+        if composition.raw.isEmpty, !symbolDrawer, point.y < KeyboardLayout.top(bounds.size), hit(point) == nil { return true }
+        return false
+    }
+
     override func mouseDown(with event: NSEvent) {
-        if usingDirect { return }
+        onTouchActivity()
+        if usingDirect || CACurrentMediaTime() - lastDirectEndTime < 0.08 { return }
         let point = convert(event.locationInWindow, from: nil)
-        if point.y < KeyboardLayout.handle(bounds.size) {
+        if isHandlePoint(point) {
             moving = true
             handle(NSEvent.mouseLocation, .leftMouseDown)
             return
@@ -127,13 +245,15 @@ final class KeySurface: NSView {
     private func begin(_ point: CGPoint) {
         repeatTask?.cancel()
         swiping = false
-        if !composition.raw.isEmpty, candidateViewport.contains(point) {
+        pressOrigin = point
+        activeFlick = nil
+        if (!composition.raw.isEmpty || symbolDrawer), candidateViewport.contains(point) {
             dragStart = point
             scrollStart = scroll
         }
         guard let key = hit(point) else { return }
-        touch.begin(key, x: point.x)
-        needsDisplay = true
+        touch.begin(key, x: point.x, y: point.y)
+        invalidateFace(key)
         if key == .erase {
             action(key)
             repeatTask = TouchRepeat.start { [weak self] in self?.action(.erase) }
@@ -141,44 +261,76 @@ final class KeySurface: NSView {
             repeatTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(340))
                 guard !Task.isCancelled, let self, self.touch.current == .space else { return }
-                _ = self.touch.scrub(point.x)
-                self.needsDisplay = true
+                _ = self.touch.scrub2D(point)
+                self.invalidateFace(.space)
             }
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if usingDirect { return }
+        if usingDirect || CACurrentMediaTime() - lastDirectEndTime < 0.08 { return }
         if moving { handle(NSEvent.mouseLocation, .leftMouseDragged); return }
         drag(convert(event.locationInWindow, from: nil))
     }
 
     private func drag(_ point: CGPoint) {
         if let dragStart {
-            let delta = expanded ? dragStart.y - point.y : dragStart.x - point.x
-            if swiping || abs(delta) > 6 {
+            let vertical = expanded || symbolDrawer
+            let delta = vertical ? dragStart.y - point.y : dragStart.x - point.x
+            if swiping || abs(delta) > 8 {
                 swiping = true
-                scroll = min(scrollMax, max(0, scrollStart + delta))
-                touch.cancel()
-                needsDisplay = true
+                let next = min(scrollMax, max(0, scrollStart + delta))
+                if next != scroll {
+                    scroll = next
+                    invalidateHeader()
+                }
+                if let prev = touch.current {
+                    touch.cancel()
+                    invalidateFace(prev)
+                }
                 return
             }
         }
         if touch.scrubbed {
-            let steps = touch.scrub(point.x)
-            for _ in 0..<min(12, abs(steps)) { action(steps < 0 ? .left : .right) }
+            let (dx, dy) = touch.scrub2D(point)
+            for _ in 0..<min(12, abs(dx)) { action(dx < 0 ? .left : .right) }
+            for _ in 0..<min(6, abs(dy)) { action(dy < 0 ? .up : .down) }
             return
+        }
+        // iPadOS-style Key Flicks: pull down on a Page-0 letter/punctuation key to enter its secondary digit/symbol.
+        if keyFlicks, page == 0, !symbolDrawer, !expanded,
+           let startFace = touch.started,
+           let flick = KeyboardLayout.flickGlyph(for: startFace, chinese: language == .chinese && !secureMode),
+           let origin = pressOrigin {
+            let dy = point.y - origin.y
+            let dx = abs(point.x - origin.x)
+            if dy >= 22 && dy > dx * 1.25 {
+                if activeFlick != flick || touch.current != startFace {
+                    let old = touch.current
+                    activeFlick = flick
+                    touch.move(startFace)
+                    invalidateFace(old)
+                    invalidateFace(startFace)
+                }
+                return
+            } else if activeFlick != nil && dy < 14 {
+                activeFlick = nil
+                invalidateFace(startFace)
+            }
         }
         let old = touch.current
         touch.move(hit(point))
         if touch.current != old {
             repeatTask?.cancel()
+            activeFlick = nil
             pulse(old)
+            invalidateFace(touch.current)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if usingDirect { return }
+        onTouchActivity()
+        if usingDirect || CACurrentMediaTime() - lastDirectEndTime < 0.08 { return }
         if moving { moving = false; handle(NSEvent.mouseLocation, .leftMouseUp); return }
         finish(convert(event.locationInWindow, from: nil))
     }
@@ -187,61 +339,194 @@ final class KeySurface: NSView {
         repeatTask?.cancel()
         drag(point)
         dragStart = nil
-        pulse(touch.current)
+        pressOrigin = nil
+        let committedFlick = activeFlick
+        activeFlick = nil
+        let wasScrubbed = touch.scrubbed
+        let currentFace = touch.current
+        pulse(currentFace)
         let chosen = touch.end()
+        if wasScrubbed { invalidateFace(.space) }
         if let deferred {
             self.deferred = nil
             update(deferred.0, revision: deferred.1)
         }
-        guard let chosen, !swiping else { return }
-        if chosen == .expand {
+        guard !swiping else { return }
+        if let committedFlick {
+            action(.glyph(committedFlick))
+            return
+        }
+        guard let chosen else { return }
+        switch chosen {
+        case .expand:
             expanded.toggle()
             scroll = 0
             needsDisplay = true
-        } else { action(chosen) }
+        case .symbolDrawer:
+            symbolDrawer.toggle()
+            if symbolDrawer { expanded = false }
+            scroll = 0
+            needsDisplay = true
+        case .symbolCategory(let category):
+            if symbolCategory != category {
+                symbolCategory = category
+                scroll = 0
+                needsDisplay = true
+            }
+        default:
+            action(chosen)
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard !composition.raw.isEmpty else { return }
-        let delta = expanded || abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
+        guard !composition.raw.isEmpty || symbolDrawer else { return }
+        let vertical = expanded || symbolDrawer
+        let delta = vertical || abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
             ? event.scrollingDeltaY : event.scrollingDeltaX
-        scroll = min(scrollMax, max(0, scroll - delta * (event.hasPreciseScrollingDeltas ? 1 : 18)))
-        needsDisplay = true
+        let next = min(scrollMax, max(0, scroll - delta * (event.hasPreciseScrollingDeltas ? 1 : 18)))
+        if next != scroll {
+            scroll = next
+            invalidateHeader()
+        }
     }
 
-    // For drivers exposing native direct touches, a held modifier also works
-    // with a second finger. Indirect trackpad touches stay on the mouse path.
+    private func screenPoint(for localPoint: CGPoint) -> CGPoint {
+        guard let window else { return NSEvent.mouseLocation }
+        return window.convertPoint(toScreen: convert(localPoint, to: nil))
+    }
+
+    // Native direct touches support handle dragging, candidate swiping, modifier chording,
+    // and two-finger rollover so fast tablet typing never drops overlapping taps.
     override func touchesBegan(with event: NSEvent) {
-        for t in event.touches(matching: .began, in: self) where t.type == .direct {
-            let point = t.location(in: self)
-            guard let key = hit(point) else { continue }
-            usingDirect = true
-            if key == .shift || key == .command {
-                direct[ObjectIdentifier(t.identity)] = (key, false)
-                if key == .shift { directShift = true } else { directCommand = true }
-            } else {
-                for id in direct.keys { direct[id]?.used = true }
-                if touch.started == nil { begin(point) }
+        let began = event.touches(matching: .began, in: self).filter { $0.type == .direct }
+        guard !began.isEmpty else { return }
+        onTouchActivity()
+        if !usingDirect {
+            // Cancel any in-flight synthesized mouse interaction before taking over via direct touch.
+            if moving {
+                moving = false
+                handle(NSEvent.mouseLocation, .leftMouseUp)
             }
+            if touch.started != nil {
+                repeatTask?.cancel()
+                repeatTask = nil
+                touch.cancel()
+                dragStart = nil
+            }
+        }
+        for t in began {
+            let id = TouchIdentityKey(t.identity)
+            let point = t.location(in: self)
+            if isHandlePoint(point), movingDirectID == nil, activeDirectID == nil {
+                usingDirect = true
+                movingDirectID = id
+                let sp = screenPoint(for: point)
+                lastMovingPoint = sp
+                handle(sp, .leftMouseDown)
+                continue
+            }
+            let inCandidates = (!composition.raw.isEmpty || symbolDrawer) && candidateViewport.contains(point)
+            let key = hit(point)
+            guard key != nil || inCandidates else { continue }
+            usingDirect = true
+            if let key, key == .shift || key == .command {
+                direct[id] = (key, false)
+                needsDisplay = true
+            } else {
+                for modID in direct.keys { direct[modID]?.used = true }
+                // Two-finger rollover: commit previous finger's key before starting the new one.
+                if activeDirectID != nil && !touch.scrubbed && dragStart == nil {
+                    finish(activeDirectPoint)
+                    activeDirectID = nil
+                }
+                if activeDirectID == nil {
+                    activeDirectID = id
+                    activeDirectPoint = point
+                    begin(point)
+                }
+            }
+        }
+    }
+
+    override func touchesMoved(with event: NSEvent) {
+        for t in event.touches(matching: .moved, in: self) where t.type == .direct {
+            let id = TouchIdentityKey(t.identity)
+            let point = t.location(in: self)
+            if id == movingDirectID {
+                let sp = screenPoint(for: point)
+                lastMovingPoint = sp
+                handle(sp, .leftMouseDragged)
+            } else if id == activeDirectID {
+                activeDirectPoint = point
+                drag(point)
+            }
+        }
+    }
+
+    override func touchesEnded(with event: NSEvent) {
+        onTouchActivity()
+        let hadModifierBefore = directShift || directCommand
+        for t in event.touches(matching: [.ended, .cancelled], in: self) where t.type == .direct {
+            let id = TouchIdentityKey(t.identity)
+            let point = t.location(in: self)
+            let cancelled = t.phase == .cancelled
+            if id == movingDirectID {
+                movingDirectID = nil
+                let sp = screenPoint(for: point)
+                lastMovingPoint = nil
+                handle(sp, .leftMouseUp)
+            } else if let modifier = direct.removeValue(forKey: id) {
+                if !cancelled, !modifier.used, hit(point) == modifier.face {
+                    action(modifier.face)
+                }
+                needsDisplay = true
+            } else if id == activeDirectID {
+                activeDirectID = nil
+                if cancelled {
+                    repeatTask?.cancel()
+                    repeatTask = nil
+                    let prev = touch.current
+                    touch.cancel()
+                    dragStart = nil
+                    invalidateFace(prev)
+                } else {
+                    finish(point)
+                }
+            }
+        }
+        // Reconcile against live touching set so a missed/stale touch identity can never leave Command/Shift stuck.
+        let liveIDs = Set(event.touches(matching: .touching, in: self).filter { $0.type == .direct }.map { TouchIdentityKey($0.identity) })
+        let prunedDirect = direct.filter { liveIDs.contains($0.key) }
+        if prunedDirect.count != direct.count {
+            direct = prunedDirect
             needsDisplay = true
         }
-    }
-    override func touchesMoved(with event: NSEvent) {
-        for t in event.touches(matching: .moved, in: self) where direct[ObjectIdentifier(t.identity)] == nil {
-            drag(t.location(in: self))
+        if let activeDirectID, !liveIDs.contains(activeDirectID) {
+            self.activeDirectID = nil
+        }
+        if let movingDirectID, !liveIDs.contains(movingDirectID) {
+            self.movingDirectID = nil
+            let sp = lastMovingPoint ?? NSEvent.mouseLocation
+            lastMovingPoint = nil
+            handle(sp, .leftMouseUp)
+        }
+        if liveIDs.isEmpty {
+            direct.removeAll()
+            activeDirectID = nil
+            movingDirectID = nil
+            lastMovingPoint = nil
+            usingDirect = false
+            lastDirectEndTime = CACurrentMediaTime()
+            if hadModifierBefore { needsDisplay = true }
         }
     }
-    override func touchesEnded(with event: NSEvent) {
-        for t in event.touches(matching: .ended, in: self) {
-            if let modifier = direct.removeValue(forKey: ObjectIdentifier(t.identity)) {
-                if modifier.face == .shift { directShift = false } else { directCommand = false }
-                if !modifier.used { action(modifier.face) }
-            } else { finish(t.location(in: self)) }
-        }
-        if direct.isEmpty && touch.started == nil { usingDirect = false }
-        needsDisplay = true
-    }
-    override func touchesCancelled(with event: NSEvent) { usingDirect = false; cancel() }
 
-    override func draw(_ dirtyRect: NSRect) { paint() }
+    override func touchesCancelled(with event: NSEvent) {
+        onTouchActivity()
+        lastDirectEndTime = CACurrentMediaTime()
+        usingDirect = false
+        cancel()
+    }
+
+    override func draw(_ dirtyRect: NSRect) { paint(in: dirtyRect) }
 }

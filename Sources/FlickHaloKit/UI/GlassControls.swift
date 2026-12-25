@@ -1,4 +1,15 @@
+import Metal
 import SwiftUI
+
+enum RenderPerformance {
+    /// Non-Apple / translated Metal GPUs (such as Adreno TurnipMetal on ported tablets)
+    /// suffer shader-compilation stalls and RenderBox timeouts with macOS 26+ Liquid Glass
+    /// refraction passes. Fall back to crisp, GPU-friendly translucent surfaces there.
+    static let preferLightweightBackdrop: Bool = {
+        guard let name = MTLCreateSystemDefaultDevice()?.name.lowercased() else { return true }
+        return !name.contains("apple")
+    }()
+}
 
 enum FlickHaloMotion {
     static let selection = Animation.spring(duration: 0.32, bounce: 0.13)
@@ -17,6 +28,13 @@ struct FloatingGlass: ViewModifier {
         if opaque {
             content.background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .overlay(shape.strokeBorder(.primary.opacity(0.14), lineWidth: 1))
+        } else if RenderPerformance.preferLightweightBackdrop {
+            content
+                .background(
+                    Color(nsColor: .windowBackgroundColor).opacity(scheme == .dark ? 0.88 : 0.92),
+                    in: shape
+                )
+                .overlay(shape.strokeBorder(.primary.opacity(scheme == .dark ? 0.18 : 0.14), lineWidth: 1))
         } else if #available(macOS 26, *) {
             content
                 .background(scheme == .dark ? Color.black.opacity(0.26) : Color.white.opacity(0.1), in: shape)

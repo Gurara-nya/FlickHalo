@@ -133,7 +133,7 @@ private struct SettingsPane: View {
             }
         case .llmAndActions: return 556
         case .dictionary: return 370
-        case .touchAndSystem: return 638
+        case .touchAndSystem: return 684
         case .keyboard: return 558
         case .permissions: return 258
         }
@@ -396,6 +396,9 @@ private struct DictionarySettings: View {
 
 private struct PanelSettings: View {
     @ViewState private var editing: OrbEditorPage?
+    @ViewState private var launchAtLogin = LaunchAtLogin.isEnabled
+    @ViewState private var launchStatus = LaunchAtLogin.status
+    @ViewState private var launchMessage: String?
     @Bindable var coordinator: AppCoordinator
 
     var body: some View {
@@ -455,6 +458,26 @@ private struct PanelSettings: View {
         }
 
         Section("位置与行为") {
+            Toggle("登录时自动启动", isOn: Binding(
+                get: { launchAtLogin },
+                set: { enable in
+                    let result = LaunchAtLogin.setEnabled(enable)
+                    launchAtLogin = result.enabled
+                    launchStatus = LaunchAtLogin.status
+                    launchMessage = result.message
+                }
+            ))
+            if launchStatus == .requiresApproval || launchMessage != nil {
+                HStack(spacing: 8) {
+                    Text(launchMessage ?? "请在「系统设置 → 通用 → 登录项」中允许 FlickHalo。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if launchStatus == .requiresApproval {
+                        Button("打开登录项设置…") { LaunchAtLogin.openSystemSettings() }
+                    }
+                }
+            }
             Toggle("上屏后自动收起", isOn: $settings.collapseAfterInject)
             LabeledContent("悬浮窗位置") {
                 if NSScreen.screens.count > 1 {
@@ -462,6 +485,14 @@ private struct PanelSettings: View {
                 }
                 Button("重置位置", action: coordinator.resetPanelToDefaultPosition)
             }
+        }
+        .onAppear {
+            launchStatus = LaunchAtLogin.status
+            launchAtLogin = launchStatus != .disabled
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            launchStatus = LaunchAtLogin.status
+            launchAtLogin = launchStatus != .disabled
         }
     }
 }

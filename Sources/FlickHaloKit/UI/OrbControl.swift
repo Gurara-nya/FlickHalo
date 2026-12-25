@@ -15,7 +15,9 @@ final class OrbFeedback {
         let distance = hypot(point.x - layout.center.x, point.y - layout.center.y)
         let remaining = layout.cancelRadius - distance
         let warning = min(1, max(0, 1 - remaining / (layout.diameter(for: layout.outerRadius == nil ? .inner : .outer) * 0.76)))
-        if limitProgress != warning { limitProgress = warning }
+        if warning == 0 || warning == 1 || abs(limitProgress - warning) >= 0.012 {
+            if limitProgress != warning { limitProgress = warning }
+        }
     }
 }
 
@@ -156,11 +158,14 @@ private final class OrbTrackingView: NSView {
     private var firstTargetPID: pid_t?
     private var wheel: NonActivatingPanel?
     private var targetPID: pid_t?
+    private var activeDirectTouch: TouchIdentityKey?
+    private var lastDirectTouchEnd: CFTimeInterval = 0
 
     init(coordinator: AppCoordinator, feedback: OrbFeedback) {
         self.coordinator = coordinator
         self.feedback = feedback
         super.init(frame: .zero)
+        allowedTouchTypes = [.direct]
     }
 
     @available(*, unavailable)
@@ -170,21 +175,83 @@ private final class OrbTrackingView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
+        if activeDirectTouch != nil || CACurrentMediaTime() - lastDirectTouchEnd < 0.08 { return }
+        guard let window else { return }
+        beginTracking(at: window.convertPoint(toScreen: event.locationInWindow), timestamp: event.timestamp)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if activeDirectTouch != nil || CACurrentMediaTime() - lastDirectTouchEnd < 0.08 { return }
+        guard let window else { return }
+        moveTracking(to: window.convertPoint(toScreen: event.locationInWindow), timestamp: event.timestamp)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if activeDirectTouch != nil || CACurrentMediaTime() - lastDirectTouchEnd < 0.08 { return }
+        guard let window else { return }
+        endTracking(at: window.convertPoint(toScreen: event.locationInWindow), timestamp: event.timestamp)
+    }
+
+    // Handle native direct touchscreen touches immediately without AppKit gesture-recognizer delay.
+    override func touchesBegan(with event: NSEvent) {
+        guard let window else { return }
+        for touch in event.touches(matching: .began, in: self) where touch.type == .direct {
+            guard activeDirectTouch == nil else { continue }
+            activeDirectTouch = TouchIdentityKey(touch.identity)
+            let point = window.convertPoint(toScreen: convert(touch.location(in: self), to: nil))
+            beginTracking(at: point, timestamp: event.timestamp)
+            break
+        }
+    }
+
+    override func touchesMoved(with event: NSEvent) {
+        guard let window, let activeID = activeDirectTouch else { return }
+        for touch in event.touches(matching: .moved, in: self) where TouchIdentityKey(touch.identity) == activeID {
+            let point = window.convertPoint(toScreen: convert(touch.location(in: self), to: nil))
+            moveTracking(to: point, timestamp: event.timestamp)
+            break
+        }
+    }
+
+    override func touchesEnded(with event: NSEvent) {
+        guard let window else { activeDirectTouch = nil; return }
+        if let activeID = activeDirectTouch,
+           let touch = event.touches(matching: [.ended, .cancelled], in: self).first(where: { TouchIdentityKey($0.identity) == activeID }) {
+            activeDirectTouch = nil
+            lastDirectTouchEnd = CACurrentMediaTime()
+            if touch.phase == .cancelled {
+                interrupt()
+            } else {
+                let point = window.convertPoint(toScreen: convert(touch.location(in: self), to: nil))
+                endTracking(at: point, timestamp: event.timestamp)
+            }
+        } else if event.touches(matching: .touching, in: self).isEmpty {
+            activeDirectTouch = nil
+            lastDirectTouchEnd = CACurrentMediaTime()
+        }
+    }
+
+    override func touchesCancelled(with event: NSEvent) {
+        activeDirectTouch = nil
+        lastDirectTouchEnd = CACurrentMediaTime()
+        interrupt()
+    }
+
+    private func beginTracking(at point: CGPoint, timestamp: TimeInterval) {
         guard let window, let screen = window.screen, coordinator.visualState == .idleOrb else { return }
         if gesture != nil { interrupt() }
         singleTapTask?.cancel()
         singleTapTask = nil
-        if taps.begin(at: event.timestamp) == .overdue {
+        if taps.begin(at: timestamp) == .overdue {
             firstTargetPID = nil
             coordinator.startOrbDictation()
             return
         }
-        let point = window.convertPoint(toScreen: event.locationInWindow)
         let settings = coordinator.settings
         let layout = OrbWheelLayout(center: window.frame.center, visibleFrame: screen.visibleFrame,
                                     scale: settings.touchScaleMode.factor, configuration: settings.orbWheel)
         let delay = settings.orbMoveDelay
-        gesture = OrbGesture(start: point, timestamp: event.timestamp, moveDelay: delay, layout: layout)
+        gesture = OrbGesture(start: point, timestamp: timestamp, moveDelay: delay, layout: layout)
         feedback.phase = .pressing
         coordinator.focusMonitor.refreshCurrentFrontmost()
         targetPID = coordinator.focusMonitor.targetApp?.pid
@@ -197,11 +264,10 @@ private final class OrbTrackingView: NSView {
         }
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    private func moveTracking(to point: CGPoint, timestamp: TimeInterval) {
         guard let window, var current = gesture else { return }
         guard coordinator.visualState == .idleOrb else { interrupt(); return }
-        let point = window.convertPoint(toScreen: event.locationInWindow)
-        current.update(at: point, timestamp: event.timestamp)
+        current.update(at: point, timestamp: timestamp)
         gesture = current
         if current.phase != .pressing { holdTask?.cancel() }
         if feedback.phase != current.phase { feedback.phase = current.phase }
@@ -218,15 +284,14 @@ private final class OrbTrackingView: NSView {
         }
     }
 
-    override func mouseUp(with event: NSEvent) {
+    private func endTracking(at point: CGPoint, timestamp: TimeInterval) {
         guard let window, var current = gesture else { return }
-        let point = window.convertPoint(toScreen: event.locationInWindow)
-        let outcome = current.finish(at: point, timestamp: event.timestamp)
+        let outcome = current.finish(at: point, timestamp: timestamp)
         let pid = targetPID
         reset()
         guard coordinator.visualState == .idleOrb else { interrupt(); return }
 
-        let tap = taps.end(isTap: outcome == .dictate, at: event.timestamp,
+        let tap = taps.end(isTap: outcome == .dictate, at: timestamp,
                            configuration: coordinator.settings.orbWheel.doubleTap)
         switch tap {
         case .wait(let interval):
@@ -257,6 +322,7 @@ private final class OrbTrackingView: NSView {
     override func cancelOperation(_ sender: Any?) { interrupt() }
 
     func interrupt() {
+        activeDirectTouch = nil
         singleTapTask?.cancel()
         singleTapTask = nil
         firstTargetPID = nil

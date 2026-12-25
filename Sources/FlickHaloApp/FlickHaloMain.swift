@@ -3,11 +3,13 @@ import FlickHaloKit
 import SwiftUI
 
 @MainActor
-final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate {
+final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var coordinator: AppCoordinator!
     private var floatingPanel: NonActivatingPanel!
     private var settingsController: SettingsWindowController!
     private var statusItem: NSStatusItem!
+    private var systemKeyboardMenuItem: NSMenuItem?
+    private var launchAtLoginMenuItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -78,16 +80,19 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate {
         updateMenuBarIcon(isRecording: false)
 
         let menu = NSMenu()
-        func add(_ title: String, _ symbol: String, _ action: Selector, key: String = "") {
+        menu.delegate = self
+        @discardableResult
+        func add(_ title: String, _ symbol: String, _ action: Selector, key: String = "") -> NSMenuItem {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             item.target = self
+            return item
         }
         add("打开听写", PodTab.voice.systemImage, #selector(expandVoicePod))
         add("问 AI", PodTab.askAI.systemImage, #selector(expandAskAIPod))
         add("切换触控键盘", "keyboard", #selector(toggleKeyboard))
+        systemKeyboardMenuItem = add("切换系统辅助功能键盘", "accessibility", #selector(toggleSystemKeyboard))
         add("键盘设置…", "slider.horizontal.3", #selector(openKeyboardSettings))
-        add("系统辅助功能键盘…", "accessibility", #selector(openSystemKeyboard))
         add("快捷键", PodTab.keystrip.systemImage, #selector(expandKeystripPod))
         add("短语", PodTab.snippets.systemImage, #selector(expandSnippets))
         menu.addItem(.separator())
@@ -95,6 +100,7 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate {
         add("重置悬浮窗位置", "arrow.counterclockwise", #selector(resetPanelPosition))
         add("移至另一台显示器", "display.2", #selector(moveToNextScreen))
         menu.addItem(.separator())
+        launchAtLoginMenuItem = add("登录时自动启动", "sunrise", #selector(toggleLaunchAtLogin))
         add("设置…", "gearshape", #selector(openSettings), key: ",")
         add("关于 FlickHalo · 轻环", "info.circle", #selector(showAbout))
         add("项目主页", "link", #selector(openProject))
@@ -120,9 +126,29 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate {
         coordinator.expandPod(tab: .askAI)
     }
 
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if let item = systemKeyboardMenuItem {
+            let enabled = coordinator.keyboard.refreshSystemKeyboardState()
+            item.title = enabled ? "关闭系统辅助功能键盘" : "打开系统辅助功能键盘"
+            item.state = enabled ? .on : .off
+        }
+        if let loginItem = launchAtLoginMenuItem {
+            loginItem.state = LaunchAtLogin.isEnabled ? .on : .off
+        }
+    }
+
     @objc private func toggleKeyboard() { coordinator.keyboard.toggle() }
     @objc private func openKeyboardSettings() { settingsController.show(section: .keyboard) }
-    @objc private func openSystemKeyboard() { TouchKeyboardController.systemKeyboard() }
+    @objc private func toggleSystemKeyboard() { coordinator.keyboard.toggleSystemKeyboard() }
+    @objc private func toggleLaunchAtLogin() {
+        let next = !LaunchAtLogin.isEnabled
+        let result = LaunchAtLogin.setEnabled(next)
+        if let message = result.message {
+            coordinator.showToast(result.enabled == next ? .info : .warning, message)
+        } else {
+            coordinator.showToast(.info, result.enabled ? "已开启登录时自动启动" : "已关闭登录时自动启动")
+        }
+    }
 
     @objc private func expandKeystripPod() {
         floatingPanel.orderFrontRegardless()

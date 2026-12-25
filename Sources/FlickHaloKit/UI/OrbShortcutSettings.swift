@@ -11,7 +11,7 @@ enum OrbEditorPage: String, CaseIterable, Identifiable {
 
 /// Edits are staged until Done, including app drops and ring resets.
 struct OrbShortcutSettings: View {
-    private enum Kind: String, CaseIterable { case command = "指令", app = "应用", hotkey = "快捷键" }
+    private enum Kind: String, CaseIterable { case command = "指令", app = "应用", hotkey = "按键" }
 
     let settings: AppSettings
     @Environment(\.dismiss) private var dismiss
@@ -214,23 +214,28 @@ struct OrbShortcutSettings: View {
 
     private var commands: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                ForEach(OrbCommand.allCases) { command in
-                    let current = selectedAction == .command(command)
-                    Button {
-                        assign(.command(command))
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: command.symbol).frame(width: 17)
-                            Text(command.title)
-                            Spacer(minLength: 0)
-                            if current { Image(systemName: "checkmark").font(.caption.bold()) }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                    ForEach(OrbCommand.allCases) { command in
+                        let current = selectedAction == .command(command)
+                        Button {
+                            assign(.command(command))
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: command.symbol).frame(width: 17)
+                                Text(command.title)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Spacer(minLength: 0)
+                                if current { Image(systemName: "checkmark").font(.caption.bold()) }
+                            }
+                            .frame(height: 24)
+                            .contentShape(Rectangle())
                         }
-                        .frame(height: 24)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
                 }
+                .padding(.trailing, 4)
             }
             Text(page == .doubleTap ? "双击动作与轮盘位置相互独立。" : "同圈已有的指令会互换位置。")
                 .font(.callout).foregroundStyle(.secondary)
@@ -285,8 +290,8 @@ struct OrbShortcutSettings: View {
     }
 
     private var keyboardShortcut: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("组合键").font(.headline)
+        VStack(alignment: .leading, spacing: 11) {
+            Text("按键 / 组合键").font(.headline)
             HStack(spacing: 6) {
                 Toggle("⌃", isOn: $chord.control).help("Control")
                 Toggle("⌥", isOn: $chord.option).help("Option")
@@ -295,20 +300,20 @@ struct OrbShortcutSettings: View {
             }
             .toggleStyle(.button).controlSize(.large)
             Picker("按键", selection: $chord.key) {
-                ForEach(OrbHotkey.keys, id: \.self) { key in Text(key).tag(key) }
+                ForEach(OrbHotkey.keys, id: \.self) { key in Text(OrbHotkey.pickerLabel(for: key)).tag(key) }
             }
-            TextField("名称", text: $chord.name, prompt: Text("可选，例如「保存」"))
+            TextField("名称", text: $chord.name, prompt: Text("可选，例如「回车」「保存」"))
                 .textFieldStyle(.roundedBorder)
             Text(chord.display)
                 .font(.system(size: 25, weight: .medium, design: .rounded))
-                .frame(maxWidth: .infinity, minHeight: 55)
+                .frame(maxWidth: .infinity, minHeight: 52)
                 .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
-            Button("使用此快捷键") {
+            Button("使用此按键") {
                 chord.name = String(chord.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
                 assign(.hotkey(chord))
             }
             .disabled(!chord.valid || selectedAction == .hotkey(chord))
-            Text("组合键会发送给操作前的应用。")
+            Text("回车、Tab、方向键等特殊键可不选修饰键单独触发。")
                 .font(.callout).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
     }

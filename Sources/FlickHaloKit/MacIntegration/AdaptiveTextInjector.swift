@@ -82,17 +82,19 @@ public enum AdaptiveTextInjector {
         let utf16 = Array(text.utf16)
         let chunkSize = 16
         var offset = 0
-        let source = CGEventSource(stateID: .hidSystemState)
+        let source = CGEventSource(stateID: .privateState)
 
         while offset < utf16.count {
             let end = min(offset + chunkSize, utf16.count)
             var slice = Array(utf16[offset..<end])
             if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                down.flags = []
+                up.flags = []
                 down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
                 up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
-                down.post(tap: .cghidEventTap)
-                up.post(tap: .cghidEventTap)
+                down.post(tap: .cgSessionEventTap)
+                up.post(tap: .cgSessionEventTap)
             }
             offset = end
         }
