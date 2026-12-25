@@ -109,7 +109,7 @@ package struct OrbDoubleTap: Codable, Equatable, Sendable {
     }
 
     package var enabled = true
-    package var shortcut = OrbShortcut.command(.keyboard)
+    package var shortcut = OrbShortcut.command(.touchKeyboard)
     package var interval: TimeInterval = 0.28
     package var effect = Effect.ripple
     package static let intervalRange: ClosedRange<TimeInterval> = 0.18...0.5

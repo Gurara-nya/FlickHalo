@@ -21,7 +21,7 @@ func orbTuningChecks(store: CredentialStore) -> [(Bool, String)] {
     defaults.set(try? JSONEncoder().encode(OldWheel(shortcuts: wheel.shortcuts)), forKey: "flickhalo.orbWheel.v2")
     let migrated = AppSettings(defaults: defaults, credentialStore: store).orbWheel
     checks.append((migrated.shortcuts == wheel.shortcuts && migrated.cancelDistance == .far &&
-                   migrated.sizing == OrbWheelSizing() && migrated.doubleTap.shortcut == .command(.keyboard),
+                   migrated.sizing == OrbWheelSizing() && migrated.doubleTap.shortcut == .command(.touchKeyboard),
                    "Upgrade a customized two-ring wheel without losing either ring"))
     wheel.sizing[.innerRadius] = 105
     wheel.sizing[.outerRadius] = 235

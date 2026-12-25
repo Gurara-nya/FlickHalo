@@ -18,6 +18,8 @@ public final class FocusContextMonitor {
     @ObservationIgnored private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
     @ObservationIgnored private nonisolated(unsafe) var trustPollTimer: Timer?
 
+    @ObservationIgnored var onTrustChanged: ((Bool) -> Void)?
+
     public init() {
         refreshCurrentFrontmost()
 
@@ -55,6 +57,7 @@ public final class FocusContextMonitor {
         let trusted = AXIsProcessTrusted()
         if trusted != isAccessibilityTrusted {
             isAccessibilityTrusted = trusted
+            onTrustChanged?(trusted)
         }
     }
 

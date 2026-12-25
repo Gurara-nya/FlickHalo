@@ -113,15 +113,8 @@ public struct RepeatableTouchKeyButton: View {
                     if repeatable {
                         pressState.repeatTask?.cancel()
                         let holder = pressState
-                        pressState.repeatTask = Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 360_000_000)
-                            var step = 0
-                            while !Task.isCancelled && holder.isPressed {
-                                action()
-                                step += 1
-                                let interval: UInt64 = (step > 12) ? 45_000_000 : 75_000_000
-                                try? await Task.sleep(nanoseconds: interval)
-                            }
+                        pressState.repeatTask = TouchRepeat.start {
+                            if holder.isPressed { action() }
                         }
                     }
                 }
@@ -259,5 +252,20 @@ public struct ScreenDragHandle<Content: View>: View {
                         if moved { onDragEnd() }
                     }
             )
+    }
+}
+
+@MainActor
+enum TouchRepeat {
+    static func start(_ action: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            var step = 0
+            while !Task.isCancelled {
+                action()
+                step += 1
+                try? await Task.sleep(for: .milliseconds(max(40, 85 - step * 3)))
+            }
+        }
     }
 }

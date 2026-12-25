@@ -14,6 +14,12 @@ public struct TouchKeystripView: View {
     public var body: some View {
         VStack(spacing: 11) {
             HStack {
+                Button {
+                    if !coordinator.keyboard.active { coordinator.keyboard.toggle() }
+                    coordinator.collapseToOrb()
+                } label: {
+                    Image(systemName: "keyboard").frame(width: 39,height: 34)
+                }.buttonStyle(TouchStyle(tone: .subtle)).help("返回触控键盘")
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(coordinator.focusMonitor.recentApps) { app in
@@ -193,7 +199,8 @@ public struct TouchKeystripView: View {
             minHeight: btnHeight,
             repeatable: false
         ) {
-            coordinator.injectDirectSymbol(sym)
+            if coordinator.keyboard.active { coordinator.keyboard.sendShortcut(.text(sym)) }
+            else { coordinator.injectDirectSymbol(sym) }
         }
     }
 
@@ -240,8 +247,10 @@ public struct TouchKeystripView: View {
             minHeight: btnHeight,
             repeatable: repeatable
         ) {
-            Task {
-                await MacActionExecutor.performTouchKey(action, focusMonitor: coordinator.focusMonitor)
+            if coordinator.keyboard.active, let stroke = MacActionExecutor.stroke(for: action) {
+                coordinator.keyboard.sendShortcut(stroke)
+            } else {
+                Task { await MacActionExecutor.performTouchKey(action, focusMonitor: coordinator.focusMonitor) }
             }
         }
     }

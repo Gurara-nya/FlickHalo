@@ -2,7 +2,7 @@ import Foundation
 
 package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
     case copy, paste, cut, selectAll, undo, redo
-    case keyboard, draft, snippets, askAI
+    case keyboard, touchKeyboard, draft, snippets, askAI
     case scrollUp, scrollDown, backspace, escape
 
     package var id: Self { self }
@@ -15,7 +15,8 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
         case .selectAll: "全选"
         case .undo: "撤销"
         case .redo: "重做"
-        case .keyboard: "键盘"
+        case .keyboard: "快捷键"
+        case .touchKeyboard: "触控键盘"
         case .draft: "草稿"
         case .snippets: "短语"
         case .askAI: "问 AI"
@@ -34,7 +35,8 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
         case .selectAll: "selection.pin.in.out"
         case .undo: "arrow.uturn.backward"
         case .redo: "arrow.uturn.forward"
-        case .keyboard: "keyboard"
+        case .keyboard: "command.square"
+        case .touchKeyboard: "keyboard"
         case .draft: "square.and.pencil"
         case .snippets: "bookmark"
         case .askAI: "sparkles"
@@ -48,6 +50,7 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
     enum Destination {
         case key(MacActionExecutor.TouchKeyAction)
         case panel(PodTab)
+        case toggleKeyboard
     }
 
     var destination: Destination {
@@ -58,6 +61,7 @@ package enum OrbCommand: String, CaseIterable, Codable, Identifiable, Sendable {
         case .selectAll: .key(.selectAll)
         case .undo: .key(.undo)
         case .redo: .key(.redo)
+        case .touchKeyboard: .toggleKeyboard
         case .keyboard: .panel(.keystrip)
         case .draft: .panel(.voice)
         case .snippets: .panel(.snippets)
@@ -129,7 +133,7 @@ package enum OrbShortcut: Codable, Hashable, Sendable {
     case hotkey(OrbHotkey)
 
     // Clockwise from twelve o'clock. Existing positions are kept on the inner ring.
-    package static let defaults: [Self] = [.copy, .cut, .redo, .keyboard, .paste, .draft, .undo, .selectAll].map {
+    package static let defaults: [Self] = [.copy, .cut, .redo, .touchKeyboard, .paste, .draft, .undo, .selectAll].map {
         .command($0)
     }
     package static let outerDefaults: [Self] = [

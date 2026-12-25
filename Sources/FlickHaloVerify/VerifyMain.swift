@@ -288,6 +288,7 @@ enum VerifyMain {
             return ok
         }
         check(settingsRoundTrip, "AppSettings resolves Multi-Cloud ASR credentials & persists savedOrbCenter")
+        for (ok, name) in await keyboardChecks() { check(ok, name) }
         for (ok, name) in orbGestureChecks() { check(ok, name) }
         for (ok, name) in orbGeometryChecks() { check(ok, name) }
         for (ok, name) in orbTapChecks() { check(ok, name) }

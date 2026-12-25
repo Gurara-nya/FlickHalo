@@ -12,8 +12,10 @@ let package = Package(
         .executable(name: "FlickHaloVerify", targets: ["FlickHaloVerify"])
     ],
     targets: [
+        .target(name: "CRime"),
         .target(
             name: "FlickHaloKit",
+            dependencies: ["CRime"],
             path: "Sources/FlickHaloKit",
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -21,6 +23,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Speech"),
                 .linkedFramework("ApplicationServices"),
+                .linkedFramework("IOKit"),
                 .linkedFramework("Carbon")
             ]
         ),

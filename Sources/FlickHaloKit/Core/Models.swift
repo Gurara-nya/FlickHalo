@@ -165,7 +165,7 @@ public enum PodTab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .voice: return "听写"
         case .askAI: return "问 AI"
-        case .keystrip: return "键盘"
+        case .keystrip: return "快捷键"
         case .snippets: return "短语"
         }
     }
@@ -174,7 +174,7 @@ public enum PodTab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .voice: return "waveform"
         case .askAI: return "sparkles"
-        case .keystrip: return "keyboard"
+        case .keystrip: return "command.square"
         case .snippets: return "bookmark"
         }
     }

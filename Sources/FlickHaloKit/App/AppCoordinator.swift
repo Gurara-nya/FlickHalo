@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import Observation
 import SwiftUI
@@ -87,6 +88,9 @@ public final class AppCoordinator {
     private var rightClickTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
 
+    @ObservationIgnored public private(set) lazy var keyboard = TouchKeyboardController(owner: self)
+    @ObservationIgnored private var keyboardBounds: CGRect?
+    @ObservationIgnored private var originalPodCenter: CGPoint?
     private weak var panel: NonActivatingPanel?
     public var onOpenSettingsRequested: (() -> Void)?
     public var onOpenPermissionsRequested: (() -> Void)?
@@ -152,8 +156,33 @@ public final class AppCoordinator {
             for: currentOrbSize, anchorCenter: point,
             within: bounds ?? visibleFrame(at: point), margin: 6
         )
-        panel.transition(to: frame, animated: animated)
+        panel.transition(to: unobscured(frame), animated: animated)
         if commit { settings.savedOrbCenter = frame.center }
+    }
+
+    private func unobscured(_ frame: CGRect) -> CGRect {
+        guard let keys = keyboardBounds?.insetBy(dx: -12, dy: -12), frame.intersects(keys) else { return frame }
+        let screen = visibleFrame(at: frame.center)
+        let candidates = [CGPoint(x: frame.midX, y: keys.maxY + frame.height/2),
+                          CGPoint(x: frame.midX, y: keys.minY - frame.height/2),
+                          CGPoint(x: keys.minX - frame.width/2, y: frame.midY),
+                          CGPoint(x: keys.maxX + frame.width/2, y: frame.midY)]
+        return candidates.map { ScreenBoundsGeometry.clampedFrame(for: frame.size, anchorCenter: $0, within: screen, margin: 6) }
+            .filter { !$0.intersects(keys) }.min { a,b in
+                hypot(a.midX-frame.midX, a.midY-frame.midY) < hypot(b.midX-frame.midX, b.midY-frame.midY)
+            } ?? frame
+    }
+
+    func avoidKeyboard(_ frame: CGRect?) {
+        guard let panel else { return }
+        keyboardBounds = frame
+        if visualState == .idleOrb {
+            placeOrb(at: settings.savedOrbCenter ?? panel.frame.center, commit: false, animated: true)
+        } else {
+            if originalPodCenter == nil { originalPodCenter = panel.frame.center }
+            syncPanelSize()
+        }
+        if frame == nil { originalPodCenter = nil }
     }
 
     private func resetPanel(in visible: CGRect) {
@@ -237,6 +266,9 @@ public final class AppCoordinator {
             key = .combination(chord.key, flags)
         case .command(let command):
             switch command.destination {
+            case .toggleKeyboard:
+                keyboard.toggle()
+                return
             case .panel(let tab):
                 expandPod(tab: tab)
                 return
@@ -245,6 +277,10 @@ public final class AppCoordinator {
             }
         }
 
+        if keyboardBounds != nil, keyboard.active, let stroke = MacActionExecutor.stroke(for: key) {
+            keyboard.sendShortcut(stroke)
+            return
+        }
         focusMonitor.refreshAccessibilityTrust()
         guard focusMonitor.isAccessibilityTrusted else {
             onOpenPermissionsRequested?()
@@ -272,12 +308,12 @@ public final class AppCoordinator {
     public func syncPanelSize(animated: Bool = true) {
         guard let panel else { return }
         if visualState == .idleOrb {
-            placeOrb(at: panel.frame.center, commit: true, animated: animated)
+            placeOrb(at: keyboardBounds == nil ? panel.frame.center : settings.savedOrbCenter ?? panel.frame.center, commit: keyboardBounds == nil, animated: animated)
         } else {
-            let point = panel.frame.center
-            panel.transition(to: ScreenBoundsGeometry.clampedFrame(
+            let point = originalPodCenter ?? panel.frame.center
+            panel.transition(to: unobscured(ScreenBoundsGeometry.clampedFrame(
                 for: currentPodSize, anchorCenter: point, within: visibleFrame(at: point)
-            ), animated: animated)
+            )), animated: animated)
         }
     }
 
@@ -288,6 +324,7 @@ public final class AppCoordinator {
 
     public func finishPanelDrag() {
         guard let panel else { return }
+        originalPodCenter = nil
         syncPanelSize(animated: true)
         if visualState == .expandedPod, let saved = settings.savedOrbCenter,
            !visibleFrame(at: panel.frame.center).contains(saved) {
@@ -365,7 +402,7 @@ public final class AppCoordinator {
     }
 
     public func startRecording(purpose: RecordingPurpose) async {
-        guard purpose != .idle, !isSpeechBusy, !isInjecting else { return }
+        guard purpose != .idle, !isSpeechBusy, !isInjecting, !IsSecureEventInputEnabled() else { return }
         exitManualTextEditIfNeeded(restoreTargetFocus: true)
         cancelActiveLLMStream()
         focusMonitor.refreshCurrentFrontmost()

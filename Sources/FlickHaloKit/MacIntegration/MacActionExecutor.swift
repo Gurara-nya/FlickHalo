@@ -198,75 +198,48 @@ public enum MacActionExecutor {
 
         guard await focusMonitor.ensureTargetAppFocused() else { return }
 
-        switch action {
-        case .combination(let key, let flags):
-            if let code = mapKeyNameToCode(key.lowercased()) {
-                postKeyStroke(keyCode: code, flags: flags)
-            }
-        case .backspace:
-            postKeyStroke(keyCode: CGKeyCode(kVK_Delete))
-        case .forwardDelete:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ForwardDelete))
-        case .returnKey:
-            postKeyStroke(keyCode: CGKeyCode(kVK_Return))
-        case .shiftReturn:
-            postKeyStroke(keyCode: CGKeyCode(kVK_Return), flags: .maskShift)
-        case .space:
-            postKeyStroke(keyCode: CGKeyCode(kVK_Space))
-        case .tab:
-            postKeyStroke(keyCode: CGKeyCode(kVK_Tab))
-        case .escape:
-            postKeyStroke(keyCode: CGKeyCode(kVK_Escape))
-        case .arrowLeft:
-            postKeyStroke(keyCode: CGKeyCode(kVK_LeftArrow))
-        case .arrowRight:
-            postKeyStroke(keyCode: CGKeyCode(kVK_RightArrow))
-        case .arrowUp:
-            postKeyStroke(keyCode: CGKeyCode(kVK_UpArrow))
-        case .arrowDown:
-            postKeyStroke(keyCode: CGKeyCode(kVK_DownArrow))
-        case .selectLeft:
-            postKeyStroke(keyCode: CGKeyCode(kVK_LeftArrow), flags: .maskShift)
-        case .selectRight:
-            postKeyStroke(keyCode: CGKeyCode(kVK_RightArrow), flags: .maskShift)
-        case .lineStart:
-            postKeyStroke(keyCode: CGKeyCode(kVK_LeftArrow), flags: .maskCommand)
-        case .lineEnd:
-            postKeyStroke(keyCode: CGKeyCode(kVK_RightArrow), flags: .maskCommand)
-        case .docTop:
-            postKeyStroke(keyCode: CGKeyCode(kVK_UpArrow), flags: .maskCommand)
-        case .docBottom:
-            postKeyStroke(keyCode: CGKeyCode(kVK_DownArrow), flags: .maskCommand)
-        case .scrollUp:
+        if case .key(let key, let flags) = stroke(for: action), let code = mapKeyNameToCode(key) {
+            postKeyStroke(keyCode: code, flags: flags)
+        } else if case .scrollUp = action {
             postScrollWheel(deltaPixelsY: 120)
-        case .scrollDown:
+        } else if case .scrollDown = action {
             postScrollWheel(deltaPixelsY: -120)
-        case .undo:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_Z), flags: .maskCommand)
-        case .redo:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_Z), flags: [.maskCommand, .maskShift])
-        case .selectAll:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_A), flags: .maskCommand)
-        case .copy:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_C), flags: .maskCommand)
-        case .paste:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
-        case .cut:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_X), flags: .maskCommand)
-        case .closeTab:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_W), flags: .maskCommand)
-        case .newTab:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_T), flags: .maskCommand)
-        case .zoomIn:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_Equal), flags: .maskCommand)
-        case .zoomOut:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_Minus), flags: .maskCommand)
-        case .ctrlC:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_C), flags: .maskControl)
-        case .ctrlL:
-            postKeyStroke(keyCode: CGKeyCode(kVK_ANSI_L), flags: .maskControl)
-        case .missionControl, .interactiveScreenshot:
-            break
+        }
+    }
+
+    static func stroke(for action: TouchKeyAction) -> Stroke? {
+        switch action {
+        case .combination(let key, let flags): .key(key, flags)
+        case .backspace: .key("backspace")
+        case .forwardDelete: .key("forwarddelete")
+        case .returnKey: .key("return")
+        case .shiftReturn: .key("return", .maskShift)
+        case .space: .key("space")
+        case .tab: .key("tab")
+        case .escape: .key("escape")
+        case .arrowLeft: .key("left")
+        case .arrowRight: .key("right")
+        case .arrowUp: .key("up")
+        case .arrowDown: .key("down")
+        case .selectLeft: .key("left", .maskShift)
+        case .selectRight: .key("right", .maskShift)
+        case .lineStart: .key("left", .maskCommand)
+        case .lineEnd: .key("right", .maskCommand)
+        case .docTop: .key("up", .maskCommand)
+        case .docBottom: .key("down", .maskCommand)
+        case .undo: .key("z", .maskCommand)
+        case .redo: .key("z", [.maskCommand, .maskShift])
+        case .selectAll: .key("a", .maskCommand)
+        case .copy: .key("c", .maskCommand)
+        case .paste: .key("v", .maskCommand)
+        case .cut: .key("x", .maskCommand)
+        case .closeTab: .key("w", .maskCommand)
+        case .newTab: .key("t", .maskCommand)
+        case .zoomIn: .key("=", .maskCommand)
+        case .zoomOut: .key("-", .maskCommand)
+        case .ctrlC: .key("c", .maskControl)
+        case .ctrlL: .key("l", .maskControl)
+        case .scrollUp, .scrollDown, .missionControl, .interactiveScreenshot: nil
         }
     }
 
@@ -497,8 +470,11 @@ public enum MacActionExecutor {
         return false
     }
 
-    private static func mapKeyNameToCode(_ key: String) -> CGKeyCode? {
+    static func mapKeyNameToCode(_ key: String) -> CGKeyCode? {
         let table: [String: Int] = [
+            ",": kVK_ANSI_Comma, ".": kVK_ANSI_Period, ";": kVK_ANSI_Semicolon,
+            "'": kVK_ANSI_Quote, "/": kVK_ANSI_Slash, "-": kVK_ANSI_Minus,
+            "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket, "=": kVK_ANSI_Equal,
             "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D,
             "e": kVK_ANSI_E, "f": kVK_ANSI_F, "g": kVK_ANSI_G, "h": kVK_ANSI_H,
             "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L,
@@ -510,7 +486,7 @@ public enum MacActionExecutor {
             "4": kVK_ANSI_4, "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7,
             "8": kVK_ANSI_8, "9": kVK_ANSI_9,
             "return": kVK_Return, "enter": kVK_Return,
-            "backspace": kVK_Delete, "delete": kVK_Delete,
+            "forwarddelete": kVK_ForwardDelete, "backspace": kVK_Delete, "delete": kVK_Delete,
             "escape": kVK_Escape, "esc": kVK_Escape,
             "tab": kVK_Tab, "space": kVK_Space,
             "left": kVK_LeftArrow, "right": kVK_RightArrow,

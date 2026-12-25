@@ -1,0 +1,18 @@
+FlickHalo 1.1.0 — offline keyboard
+
+librime 1.19.0, copyright RIME Developers. BSD license, see librime.txt.
+https://github.com/rime/librime/releases/tag/1.19.0
+Official rime-1.19.0-macOS-universal.tar.bz2
+SHA-256 cf6ab85ebf5b4ac63db1ca227520e4d7c3a149601691f42d8cfa2872da956154
+The arm64 slice is embedded as a signed, dynamically loaded framework library.
+No optional Rime plugins are shipped. Upstream dependencies include Boost,
+darts-clone, LevelDB, libmarisa (BSD-2-Clause option), OpenCC and yaml-cpp.
+Their notices are provided alongside this file.
+
+Simplified Pinyin, copyright Gong Chen and Android Pinyin IME contributors.
+https://github.com/rime/rime-pinyin-simp/tree/615f87326eb3a03bc529c1e0c63b2f6bd30fa456
+Apache License 2.0, see pinyin_simp-authors.txt and pinyin_simp.txt.
+The original Simplified Chinese dictionary is compiled with rime_deployer.
+FlickHalo adapts the schema for direct touch input and its own punctuation,
+candidate display and input modes. Reverse lookup, preset symbols and
+dependencies on stroke and the system input method were removed.

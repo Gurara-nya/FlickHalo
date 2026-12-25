@@ -20,6 +20,12 @@ if [ "$CONFIGURATION" = "release" ]; then
     # SwiftPM includes a debug map with absolute build paths. Remove it before signing.
     xcrun strip -S "$APP/Contents/MacOS/FlickHalo"
 fi
+mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/Resources/Rime"
+install -m 755 Vendor/librime.1.dylib "$APP/Contents/Frameworks/librime.1.dylib"
+cp -R Vendor/Rime/build "$APP/Contents/Resources/Rime/"
+cp -R Vendor/Licenses "$APP/Contents/Resources/"
+lipo -verify_arch arm64 "$APP/Contents/Frameworks/librime.1.dylib"
+codesign --force --sign - "$APP/Contents/Frameworks/librime.1.dylib"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 printf 'APPL????' > "$APP/Contents/PkgInfo"

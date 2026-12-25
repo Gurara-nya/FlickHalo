@@ -8,6 +8,7 @@ public enum SettingsSectionTab: String, CaseIterable, Identifiable, Sendable {
     case llmAndActions = "llm_actions"
     case dictionary
     case touchAndSystem = "touch_system"
+    case keyboard
     case permissions
 
     public var id: String { rawValue }
@@ -18,6 +19,7 @@ public enum SettingsSectionTab: String, CaseIterable, Identifiable, Sendable {
         case .llmAndActions: "AI 与改稿"
         case .dictionary: "词典"
         case .touchAndSystem: "悬浮窗"
+        case .keyboard: "键盘"
         case .permissions: "权限"
         }
     }
@@ -28,6 +30,7 @@ public enum SettingsSectionTab: String, CaseIterable, Identifiable, Sendable {
         case .llmAndActions: "sparkles"
         case .dictionary: "character.book.closed"
         case .touchAndSystem: "macwindow"
+        case .keyboard: "keyboard"
         case .permissions: "lock.shield"
         }
     }
@@ -131,6 +134,7 @@ private struct SettingsPane: View {
         case .llmAndActions: return 556
         case .dictionary: return 370
         case .touchAndSystem: return 638
+        case .keyboard: return 558
         case .permissions: return 258
         }
     }
@@ -142,6 +146,7 @@ private struct SettingsPane: View {
             case .llmAndActions: AssistantSettings(settings: coordinator.settings)
             case .dictionary: DictionarySettings(settings: coordinator.settings)
             case .touchAndSystem: PanelSettings(coordinator: coordinator)
+            case .keyboard: KeyboardSettings(coordinator: coordinator)
             case .permissions: PermissionSettings(coordinator: coordinator)
             }
         }

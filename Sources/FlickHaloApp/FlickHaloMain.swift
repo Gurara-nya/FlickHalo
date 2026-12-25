@@ -30,6 +30,7 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate {
         setupEditingMenu()
         setupFloatingPanel()
         setupMenuBarItem()
+        coordinator.keyboard.start()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -84,7 +85,10 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate {
         }
         add("打开听写", PodTab.voice.systemImage, #selector(expandVoicePod))
         add("问 AI", PodTab.askAI.systemImage, #selector(expandAskAIPod))
-        add("键盘与窗口", PodTab.keystrip.systemImage, #selector(expandKeystripPod))
+        add("切换触控键盘", "keyboard", #selector(toggleKeyboard))
+        add("键盘设置…", "slider.horizontal.3", #selector(openKeyboardSettings))
+        add("系统辅助功能键盘…", "accessibility", #selector(openSystemKeyboard))
+        add("快捷键", PodTab.keystrip.systemImage, #selector(expandKeystripPod))
         add("短语", PodTab.snippets.systemImage, #selector(expandSnippets))
         menu.addItem(.separator())
         add("收起", "chevron.down", #selector(collapseToOrb))
@@ -115,6 +119,10 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate {
         floatingPanel.orderFrontRegardless()
         coordinator.expandPod(tab: .askAI)
     }
+
+    @objc private func toggleKeyboard() { coordinator.keyboard.toggle() }
+    @objc private func openKeyboardSettings() { settingsController.show(section: .keyboard) }
+    @objc private func openSystemKeyboard() { TouchKeyboardController.systemKeyboard() }
 
     @objc private func expandKeystripPod() {
         floatingPanel.orderFrontRegardless()

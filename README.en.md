@@ -13,6 +13,10 @@ Select text, swipe up from the floating button and release to copy. Place the cu
 - **Customize** either ring with apps, keyboard shortcuts or editing commands. Each of the 16 slots, ring sizes, crossover distance and double-tap action can be adjusted.
 - **Edit** one sentence at a time, dictate a replacement or use an optional AI provider. The current interface is in Simplified Chinese.
 
+## Touch keyboard
+
+Version 1.1 adds offline Simplified Chinese Pinyin, English, symbols, swipeable candidates and a draggable floating layout. The keyboard can open on a deliberate click in an editable field. Connecting a hardware keyboard pauses automatic display by default. See the [Chinese guide](docs/keyboard.zh-CN.md) and [test notes](docs/keyboard-verification.md).
+
 ## Installation and device support
 
 The release targets arm64 and macOS 15 or later. Unzip the app and move it to Applications. The binary is ad-hoc signed and has not been notarized by Apple. Verify the release checksum or build it yourself. Use the waveform menu to reach Settings (设置) and Permissions (权限).
