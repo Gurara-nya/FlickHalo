@@ -5,15 +5,22 @@
 <h1 align="center">FlickHalo</h1>
 <p align="center"><b>Touch keyboard, one-finger radial shortcuts, and offline dictation built for macOS tablets.</b></p>
 <p align="center">
-  <a href="https://github.com/Gurara-nya/FlickHalo/releases/latest"><b>Download v1.2.0 (arm64)</b></a> ·
+  <a href="https://github.com/Gurara-nya/FlickHalo/releases/latest"><b>Download v1.3.0 (arm64)</b></a> ·
   <a href="https://github.com/Gurara-nya/FlickHalo/releases/download/v1.0.0/FlickHalo-WheelDemo.mp4">9s Gesture Demo</a> ·
   <a href="docs/keyboard.zh-CN.md">Keyboard Guide (ZH)</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
-Using macOS on a tablet (such as [UniXNU](https://github.com/UniXNU/UniXNU) / OnePlus Pad 2 Pro ports) or an external touchscreen without a hardware keyboard turns everyday actions—copying, pasting, pressing Return, typing Chinese/code symbols, moving the cursor, or switching to Apple's password keyboard—into constant friction.
+Type with both thumbs while holding a tablet. For reading and selecting text, turn off auto-show in the menu bar and double-tap the floating orb when you want to type. FlickHalo runs after login and combines an offline Chinese/English keyboard, radial shortcuts and dictation drafts in a native Swift/AppKit app. It installs no drivers.
 
-**FlickHalo** combines an **offline Chinese/English touch keyboard**, a **16-slot two-ring radial wheel**, and **on-device dictation with clause editing** in one lightweight, native Swift/AppKit app—zero third-party Swift packages, zero drivers, and zero system volume modifications.
+![Landscape split keyboard with Pinyin candidates, two spacebars and an open center](docs/images/SplitKeyboard.png)
+
+## New in v1.3.0
+
+- **Split keyboard.** Enable 横屏分体键盘 in Settings → Keyboard. Tap through the center to reach the document. Portrait, narrow screens and floating mode keep the full layout.
+- **Less drawing during Pinyin input.** Reusing the key background reduced median offscreen draw time from **43.76 ms to 3.92 ms** across three runs on the same device. [Method and results](docs/keyboard-verification.md) cover drawing only. End-to-end typing latency also depends on the target app.
+- **OnePlus Pad 2 Pro.** Idle touch polling now reads one driver property per tick instead of four. Keyboard cover detection uses the driver's in-use state when available. Logitech M585/M590 mouse shortcuts no longer count as a keyboard.
+- **OPPO Pad Mini.** An optional GT9966 tap detector is off by default. Tests use simulated reports. [Device feedback](docs/tablets.md) is welcome.
 
 <p align="center">
   <img src="docs/images/Wheel.png" width="45%" alt="FlickHalo two-ring radial menu with Copy highlighted">
@@ -22,23 +29,9 @@ Using macOS on a tablet (such as [UniXNU](https://github.com/UniXNU/UniXNU) / On
 
 ---
 
-## Why FlickHalo?
-
-| Everyday Friction | Built-in / Generic Workarounds | FlickHalo v1.2.0 |
-| --- | --- | --- |
-| **Touch typing & Pinyin** | Large Accessibility Keyboard, slow Chinese selection, tedious symbol switching | Bundled offline **librime Pinyin** + **iPadOS-style Key Flicks** + **6-category symbol/emoji/control drawer** |
-| **Auto-popup on tablets** | Fails to open on native touchscreens or flickers repeatedly | Tuned for native tablet HID touch (`ErhaiTouchHID`) & AX focus across editors; free floating drag + auto-pause with hardware keyboards |
-| **Copy → Paste → Send** | Repeatedly opening menus or switching keyboards | **One-finger radial wheel**: swipe up to Copy, down to Paste, down-left for **Return** — 16 customizable slots |
-| **Stuck `⌘` modifier keys** | Synthetic HID events can leave Command stuck pressed | Isolated `.privateState` + `.cgSessionEventTap` injection and proper multi-touch identity tracking |
-| **Fine cursor placement** | Small-screen tap selection is error-prone | **2D spacebar cursor scrub** (left/right + up/down) and auto-cursor inside paired brackets |
-| **Password & system prompts** | Silent failure in secure fields; digging through System Settings for OSK | **Secure Direct Input** (full ASCII virtual keycodes, bypassing Pinyin/clipboard) + **one-tap System Accessibility Keyboard toggle** in 5 places |
-| **Always ready & private** | Cloud-only or intrusive background daemons | Built-in **Launch at Login**; keyboard, wheel, and macOS 26+ on-device dictation work **100% offline** |
-
----
-
 ## Touch Keyboard Built for Fingers
 
-Automatically appears when you tap an editable text field, or toggle it anytime via double-tap on the floating orb, the radial wheel, or the menu bar.
+Tap a recognized text field to show the keyboard. You can also double-tap the orb or use the radial wheel or menu bar.
 
 ![FlickHalo Offline Pinyin Touch Keyboard](docs/images/KeyboardPinyin.png)
 
@@ -48,7 +41,7 @@ Automatically appears when you tap an editable text field, or toggle it anytime 
 - **2D Spacebar Cursor Scrub & Floating Positioning**: Hold Space (~0.34s) and glide in 2D to position the cursor; drag the top handle freely anywhere on screen (downward pull only dismisses when starting near the bottom edge).
 - **Secure Direct Input & 1-Tap System Keyboard Toggle**: Standard app password fields support direct ASCII keycode entry (toggleable in Settings → Keyboard). For kernel-protected `SecurityAgent` prompts, login, or lock screen, flip Apple's System Accessibility Keyboard on/off with one tap from the menu bar, keyboard toolbar, symbol drawer, keystrip, or orb wheel.
 
-See [Chinese Keyboard Guide](docs/keyboard.zh-CN.md) and [v1.2.0 Verification Notes](docs/keyboard-verification.md).
+See [Chinese Keyboard Guide](docs/keyboard.zh-CN.md) and [v1.3.0 Verification Notes](docs/keyboard-verification.md).
 
 ---
 
@@ -74,13 +67,13 @@ Press the floating orb and swipe toward a sector—distance selects inner vs. ou
 
 ## Installation & Device Support
 
-1. Download `FlickHalo-1.2.0-macOS-arm64.zip` from [Releases](https://github.com/Gurara-nya/FlickHalo/releases/latest), verify the SHA-256 checksum, unzip, and move `FlickHalo.app` to `/Applications`.
+1. Download `FlickHalo-1.3.0-macOS-arm64.zip` from [Releases](https://github.com/Gurara-nya/FlickHalo/releases/latest), verify the SHA-256 checksum, unzip, and move `FlickHalo.app` to `/Applications`.
 2. Open the waveform menu bar icon → **Settings (设置) → Permissions (权限)** and enable **Accessibility** (plus **Microphone** for dictation).
 3. Enable **Launch at Login (登录时自动启动)** in Settings or the menu bar if you want FlickHalo ready after every login.
 
-The release targets **macOS 15+ on Apple Silicon (`arm64`)** and is ad-hoc signed (not notarized by Apple). Version 1.2.0 is verified on both Apple Silicon Macs and a **OnePlus Pad 2 Pro running macOS 27.3 (`ErhaiTouchHID`)**, passing all **193 automated checks** in `FlickHaloVerify`. [Report a device test](https://github.com/Gurara-nya/FlickHalo/issues/new?template=tablet.yml).
+The app targets **macOS 15+ on arm64**. The ZIP contains an ad-hoc signed app without Apple notarization. Version 1.3.0 passed all **212 automated checks** and a split-window test on a **OnePlus Pad 2 Pro running macOS 27.3.1**. Direct finger input on the new layout still needs device testing. [Report a device test](https://github.com/Gurara-nya/FlickHalo/issues/new?template=tablet.yml).
 
-*(Note: the current UI language is Simplified Chinese.)*
+*The app interface is in Simplified Chinese.*
 
 ## Privacy
 
@@ -88,7 +81,7 @@ Keyboard, wheel shortcuts, window tiling, and macOS 26+ on-device transcription 
 
 ## Build & Verify
 
-Requires **Swift 6** and the **macOS 26 SDK** or later (no third-party Swift packages or Homebrew required):
+Requires **Swift 6** and the **macOS 26 SDK** or later (no third-party Swift packages or Homebrew required).
 
 ```bash
 git clone https://github.com/Gurara-nya/FlickHalo.git
@@ -98,7 +91,7 @@ swift run -c release FlickHaloVerify
 open dist/FlickHalo.app
 ```
 
-The verification suite uses isolated preferences and mock inputs—never touching your microphone or paid APIs.
+The verification suite uses isolated preferences and mock inputs—never touching your microphone or paid APIs. Run `./scripts/verify_keyboard_ui.sh` from a logged-in desktop to check split window behavior and measure drawing time.
 
 ## License
 

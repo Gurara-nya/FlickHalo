@@ -64,6 +64,71 @@ final class KeyboardPanel {
 
         root.addSubview(container)
         window.contentView = root
+        surface.onOpeningChanged = { [weak self] in self?.updateOpening() }
+        surface.onCancel = { [weak self] in
+            guard let self, self.dragging else { return }
+            self.dragOrigin = nil
+            self.end = .zero
+            self.window.setFrameOrigin(self.originFrame.origin)
+            self.container.layer?.opacity = 1
+        }
+    }
+
+    // A transparent pixel in an NSPanel still intercepts clicks. In split mode
+    // the drawing window ignores events and three borderless child windows
+    // receive input only over the two banks and the shared toolbar.
+    private var inputPanels: [NonActivatingPanel] = []
+
+    private func clearInputPanels() {
+        guard !inputPanels.isEmpty else { return }
+        surface.cancelContacts()
+        for panel in inputPanels {
+            window.removeChildWindow(panel)
+            panel.orderOut(nil)
+        }
+        inputPanels.removeAll()
+    }
+
+    private func updateOpening() {
+        guard showing, surface.split, !surface.expanded, !surface.symbolDrawer, container.bounds.width >= 740 else {
+            clearInputPanels()
+            container.layer?.mask = nil
+            window.ignoresMouseEvents = !showing
+            return
+        }
+        let bounds = container.bounds
+        let gap = KeyboardLayout.splitOpening(bounds.size).integral
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        path.addRect(gap)
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        mask.path = path
+        mask.fillRule = .evenOdd
+        container.layer?.mask = mask
+        window.ignoresMouseEvents = true
+        let regions = [
+            CGRect(x: 0, y: 0, width: gap.minX, height: gap.height),
+            CGRect(x: gap.maxX, y: 0, width: bounds.width - gap.maxX, height: gap.height),
+            CGRect(x: 0, y: gap.maxY, width: bounds.width, height: bounds.height - gap.height)
+        ]
+        for (index, region) in regions.enumerated() {
+            let frame = window.convertToScreen(region)
+            if inputPanels.indices.contains(index) {
+                inputPanels[index].setFrame(frame, display: false)
+            } else {
+                let panel = NonActivatingPanel(contentRect: frame, useShadow: false)
+                panel.level = window.level
+                // A completely clear child is omitted from WindowServer hit testing.
+                panel.backgroundColor = NSColor(white: 0, alpha: 0.01)
+                panel.animationBehavior = .none
+                panel.isReleasedWhenClosed = false
+                panel.isExcludedFromWindowsMenu = true
+                panel.contentView = KeyboardInputRegion(surface: surface, size: region.size)
+                window.addChildWindow(panel, ordered: .above)
+                inputPanels.append(panel)
+            }
+        }
     }
 
     private var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -89,7 +154,7 @@ final class KeyboardPanel {
             window.setFrame(frame, display: false)
         }
         window.alphaValue = 1
-        window.ignoresMouseEvents = false
+        updateOpening()
 
         if let layer = container.layer {
             layer.removeAllAnimations()
@@ -145,6 +210,8 @@ final class KeyboardPanel {
 
     func hide(immediate: Bool) {
         dragOrigin = nil
+        guard showing || immediate else { return }
+        clearInputPanels()
         window.ignoresMouseEvents = true
         guard window.isVisible else {
             showing = false
@@ -272,4 +339,29 @@ final class KeyboardPanel {
         }
         return .none
     }
+}
+
+/// Keeps one composition, one repeat timer and one modifier state across both thumbs.
+@MainActor
+private final class KeyboardInputRegion: NSView {
+    private weak var surface: KeySurface?
+
+    init(surface: KeySurface, size: CGSize) {
+        self.surface = surface
+        super.init(frame: CGRect(origin: .zero, size: size))
+        allowedTouchTypes = [.direct]
+        autoresizingMask = [.width, .height]
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) { surface?.mouseDown(with: event) }
+    override func mouseDragged(with event: NSEvent) { surface?.mouseDragged(with: event) }
+    override func mouseUp(with event: NSEvent) { surface?.mouseUp(with: event) }
+    override func scrollWheel(with event: NSEvent) { surface?.scrollWheel(with: event) }
+    override func touchesBegan(with event: NSEvent) { surface?.touchesBegan(with: event) }
+    override func touchesMoved(with event: NSEvent) { surface?.touchesMoved(with: event) }
+    override func touchesEnded(with event: NSEvent) { surface?.touchesEnded(with: event) }
+    override func touchesCancelled(with event: NSEvent) { surface?.touchesCancelled(with: event) }
 }

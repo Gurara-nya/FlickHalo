@@ -1,4 +1,36 @@
-# 轻环 1.2.0 验证记录
+# 轻环 1.3.0 验证记录
+
+本轮在一加平板 2 Pro 上运行，环境为 arm64、macOS 27.3.1（26C91）、Swift 6.4.4，驱动为 `ErhaiTouchHID`。发布配置的 `FlickHaloVerify` 通过 212 项检查，失败 0 项。应用及解压后的副本均通过严格深度签名校验。主程序和 librime 均为 arm64，主程序最低部署版本为 macOS 15.0，采用临时签名，未经 Apple 公证。
+
+## 拼音绘制对照
+
+在相同设备上用 SwiftPM Debug 构建 v1.2.0 和 v1.3.0。将浅色整排键盘绘入 1056 × 360 点、2 倍分辨率的位图，交替输入空状态和带九个示例候选的 `nihao`。每轮先预热 10 次，再计时 100 次。计时包括更新组词、清空画布和整块绘制。表中每一列的汇总取三轮中位数。
+
+| 版本 | 每轮中位耗时（ms） | 每轮 P95（ms） | 每轮底图复用次数 |
+| --- | --- | --- | --- |
+| 1.2.0 | 43.40 / 43.76 / 43.87 | 47.57 / 51.35 / 48.09 | 0 / 100 |
+| 1.3.0 | 3.68 / 4.16 / 3.92 | 4.66 / 5.24 / 4.88 | 100 / 100 |
+
+中位耗时从 43.76 ms 降至 3.92 ms，P95 从 48.09 ms 降至 4.88 ms。两版最后一帧的 PNG SHA-256 相同。优化将随组词变化的空格键单独绘制，其他按键可复用底图。此测试只衡量离屏绘制，未测量触摸到文字上屏的延迟、系统帧率或续航。
+
+## 窗口与输入
+
+- **分体窗口**　通过 AppKit 窗口命中测试和进程内模拟点击检查 T、Y、A、L、回车和左右空格。另用下层测试文档确认中央可以点穿。抽屉展开时占用中间区域，收起后恢复。中断拖动和连续收起不会留下挡住文稿的窗口。双手实触与跨驱动旋转仍需反馈。
+- **焦点和外设**　[回归用例](../Sources/FlickHaloVerify/TabletChecks.swift)覆盖查询期间关闭自动弹出、接入实体键盘及手动打开。通过模拟驱动计数检查空闲轮询只读取一项属性，手指按下后仍读取抬起和取消计数。外设分类使用模拟设备信息，未实接所列鼠标与键盘盖。
+- **Pad Mini**　根据[公开的触摸报告格式](https://github.com/GuangYiDing/OPPO-Pad-Mini-macOS-Release/blob/main/board/opd2515/package/Opd2515TouchProto.h)生成模拟输入，覆盖短点按、拖动、长按、多指、取消、重复抬起和异常报告。尚未在 OPPO Pad Mini 真机验证报告接收、授权或自动弹出。
+
+## 复测
+
+在已登录的 macOS 桌面上运行以下命令。窗口测试会短暂显示键盘，模拟点击只交给测试窗口，不向系统发送按键。仅测离屏绘制可将第二行改为 `./scripts/verify_keyboard_ui.sh --offscreen`。脚本检查底图复用次数，耗时只作记录。
+
+~~~sh
+swift run -c release FlickHaloVerify
+./scripts/verify_keyboard_ui.sh
+./scripts/build_app.sh release
+codesign --verify --deep --strict --verbose=2 dist/FlickHalo.app
+~~~
+
+## 轻环 1.2.0 历史记录
 
 本次验证覆盖 Apple 芯片 Mac（macOS 27.3）以及一加平板 2 Pro（arm64 移植版 macOS 27.3，配备 `ErhaiTouchHID` 原生触摸屏）实机。应用和内嵌 librime 均为 arm64，在打包后和 ZIP 解压后均通过 `codesign --verify --deep --strict` 校验。动态库只引用系统库，未做 Apple 公证。
 
@@ -9,12 +41,3 @@
 | 符号、安全直输与系统键盘切换 | 实测字母键短下滑副符号、成对括号自动移光标、6 分类符号/Emoji/控制抽屉、普通应用密码框安全直输（含全部可打印 ASCII 字符键码映射）以及菜单栏/工具栏/轮盘一键切换系统辅助功能键盘。 |
 | 内置全拼 | nihao、zhongguo、beijing、womenjintianqugongyuan 分别选到“你好”“中国”“北京”“我们今天去公园”。另测改错、后续候选、快速混输与清除词频。 |
 | 动画与签名 | 连续反转收起后面板不可见且不接收点击；`dist/FlickHalo.app` 与发布 ZIP 解压产物均通过严格深度签名校验。 |
-
-可在项目根目录运行以下命令复核。构建使用仓库中的 arm64 库和预编译词典，无需 Homebrew。
-
-~~~sh
-swift run -c release FlickHaloVerify
-./scripts/build_app.sh release
-codesign --verify --deep --strict --verbose=2 dist/FlickHalo.app
-open dist/FlickHalo.app
-~~~

@@ -9,6 +9,7 @@ final class KeySurface: NSView {
         let width: Int
         let height: Int
         let page: Int
+        let split: Bool
         let chinese: Bool
         let shifted: Bool
     }
@@ -18,6 +19,7 @@ final class KeySurface: NSView {
         let height: Int
         let scale: Int
         let page: Int
+        let split: Bool
         let language: KeyboardLanguage
         let shifted: Bool
         let caps: Bool
@@ -25,8 +27,6 @@ final class KeySurface: NSView {
         let dark: Bool
         let strong: Bool
         let solid: Bool
-        let scrubbed: Bool
-        let hasComposition: Bool
         let expanded: Bool
         let symbolDrawer: Bool
         let secureMode: Bool
@@ -43,15 +43,24 @@ final class KeySurface: NSView {
     var onTouchActivity: () -> Void = {}
     var language = KeyboardLanguage.chinese
     var floating = false
-    var secureMode = false
+    var onOpeningChanged: () -> Void = {}
+    var onCancel: () -> Void = {}
+    var split = false { didSet { if oldValue != split { needsDisplay = true; onOpeningChanged() } } }
+    var secureMode = false { didSet { if oldValue != secureMode { needsDisplay = true } } }
     var keyFlicks = true
-    var page = 0
-    var modifiers = KeyboardModifiers()
+    var page = 0 { didSet { if oldValue != page { needsDisplay = true } } }
+    var modifiers = KeyboardModifiers() {
+        didSet {
+            if oldValue.shift != modifiers.shift || oldValue.caps != modifiers.caps || oldValue.command != modifiers.command {
+                needsDisplay = true
+            }
+        }
+    }
     var message = ""
     var composition = Composition()
     var revision: UInt64 = 0
-    var expanded = false
-    var symbolDrawer = false
+    var expanded = false { didSet { if oldValue != expanded { onOpeningChanged() } } }
+    var symbolDrawer = false { didSet { if oldValue != symbolDrawer { needsDisplay = true; onOpeningChanged() } } }
     var symbolCategory: SymbolCategory = .common
     var activeFlick: String?
     var scroll: CGFloat = 0
@@ -71,6 +80,7 @@ final class KeySurface: NSView {
     private var moving = false
     private var deferred: (Composition, UInt64)?
     private var direct = [TouchIdentityKey: (face: KeyFace, used: Bool)]()
+    private var contactWindows = [TouchIdentityKey: Int]()
     private var activeDirectID: TouchIdentityKey?
     private var activeDirectPoint: CGPoint = .zero
     private var movingDirectID: TouchIdentityKey?
@@ -99,30 +109,29 @@ final class KeySurface: NSView {
             width: Int(bounds.width.rounded()),
             height: Int(bounds.height.rounded()),
             page: page,
+            split: split,
             chinese: effectiveChinese,
             shifted: shifted
         )
         if let layoutCache, layoutCache.key == key {
             return layoutCache.cells
         }
-        let cells = KeyboardLayout.keys(size: bounds.size, page: page, chinese: effectiveChinese, shifted: shifted)
+        let cells = KeyboardLayout.keys(size: bounds.size, page: page, chinese: effectiveChinese, shifted: shifted, split: split)
         layoutCache = (key, cells)
         return cells
     }
 
-    func rect(for face: KeyFace) -> CGRect? {
-        if let cell = cachedKeys().first(where: { $0.face == face }) {
-            return cell.rect
-        }
-        return toolbarCells.first(where: { $0.face == face })?.rect
-    }
-
     func invalidateFace(_ face: KeyFace?) {
         guard let face else { return }
-        if let r = rect(for: face) {
-            setNeedsDisplay(r.insetBy(dx: -4, dy: -4))
-        } else {
-            needsDisplay = true
+        // Shift and split Space have two targets. Invalidate each separately
+        // instead of combining them into a rectangle spanning the whole row.
+        let cells = cachedKeys()
+        let bottom = cells.last?.rect.minY ?? bounds.height
+        for cell in cells where cell.face == face && ((!expanded && !symbolDrawer) || cell.rect.minY >= bottom) {
+            setNeedsDisplay(cell.rect.insetBy(dx: -4, dy: -4))
+        }
+        for cell in toolbarCells where cell.face == face {
+            setNeedsDisplay(cell.rect.insetBy(dx: -4, dy: -4))
         }
     }
 
@@ -144,14 +153,28 @@ final class KeySurface: NSView {
         if nowComposing && symbolDrawer { symbolDrawer = false }
         self.composition = value
         self.revision = revision
-        if wasComposing != nowComposing || wasExpanded != expanded || wasDrawer != symbolDrawer {
+        if wasExpanded != expanded || wasDrawer != symbolDrawer {
             needsDisplay = true
         } else {
             invalidateHeader()
+            if wasComposing != nowComposing { invalidateFace(.space) }
         }
     }
 
     func cancel() {
+        onCancel()
+        cancelContacts()
+        modifiers = .init()
+        released.removeAll()
+        flash?.invalidate()
+        flash = nil
+        expanded = false
+        symbolDrawer = false
+        scroll = 0
+        needsDisplay = true
+    }
+
+    func cancelContacts() {
         repeatTask?.cancel()
         repeatTask = nil
         touch.cancel()
@@ -165,13 +188,7 @@ final class KeySurface: NSView {
         movingDirectID = nil
         lastMovingPoint = nil
         direct.removeAll()
-        modifiers = .init()
-        released.removeAll()
-        flash?.invalidate()
-        flash = nil
-        expanded = false
-        symbolDrawer = false
-        scroll = 0
+        contactWindows.removeAll()
         needsDisplay = true
     }
 
@@ -211,16 +228,8 @@ final class KeySurface: NSView {
 
     @objc private func tick() {
         let now = CACurrentMediaTime()
-        var dirty = CGRect.null
-        for face in released.keys {
-            if let r = rect(for: face) {
-                dirty = dirty.union(r.insetBy(dx: -4, dy: -4))
-            }
-        }
+        for face in released.keys { invalidateFace(face) }
         released = released.filter { now - $0.value < 0.11 }
-        if !dirty.isNull {
-            setNeedsDisplay(dirty)
-        }
         if released.isEmpty { flash?.invalidate(); flash = nil }
     }
 
@@ -230,10 +239,23 @@ final class KeySurface: NSView {
         return false
     }
 
+    private func localPoint(for event: NSEvent, touch: NSTouch? = nil) -> CGPoint {
+        guard let source = event.window, let window, source !== window, let view = source.contentView else {
+            return touch?.location(in: self) ?? convert(event.locationInWindow, from: nil)
+        }
+        let point = touch.map { view.convert($0.location(in: view), to: nil) } ?? event.locationInWindow
+        let screen = source.convertPoint(toScreen: point)
+        return convert(window.convertPoint(fromScreen: screen), from: nil)
+    }
+
+    private func touchView(_ event: NSEvent) -> NSView {
+        event.window === window ? self : (event.window?.contentView ?? self)
+    }
+
     override func mouseDown(with event: NSEvent) {
         onTouchActivity()
         if usingDirect || CACurrentMediaTime() - lastDirectEndTime < 0.08 { return }
-        let point = convert(event.locationInWindow, from: nil)
+        let point = localPoint(for: event)
         if isHandlePoint(point) {
             moving = true
             handle(NSEvent.mouseLocation, .leftMouseDown)
@@ -270,7 +292,7 @@ final class KeySurface: NSView {
     override func mouseDragged(with event: NSEvent) {
         if usingDirect || CACurrentMediaTime() - lastDirectEndTime < 0.08 { return }
         if moving { handle(NSEvent.mouseLocation, .leftMouseDragged); return }
-        drag(convert(event.locationInWindow, from: nil))
+        drag(localPoint(for: event))
     }
 
     private func drag(_ point: CGPoint) {
@@ -332,7 +354,7 @@ final class KeySurface: NSView {
         onTouchActivity()
         if usingDirect || CACurrentMediaTime() - lastDirectEndTime < 0.08 { return }
         if moving { moving = false; handle(NSEvent.mouseLocation, .leftMouseUp); return }
-        finish(convert(event.locationInWindow, from: nil))
+        finish(localPoint(for: event))
     }
 
     private func finish(_ point: CGPoint) {
@@ -398,7 +420,7 @@ final class KeySurface: NSView {
     // Native direct touches support handle dragging, candidate swiping, modifier chording,
     // and two-finger rollover so fast tablet typing never drops overlapping taps.
     override func touchesBegan(with event: NSEvent) {
-        let began = event.touches(matching: .began, in: self).filter { $0.type == .direct }
+        let began = event.touches(matching: .began, in: touchView(event)).filter { $0.type == .direct }
         guard !began.isEmpty else { return }
         onTouchActivity()
         if !usingDirect {
@@ -416,7 +438,8 @@ final class KeySurface: NSView {
         }
         for t in began {
             let id = TouchIdentityKey(t.identity)
-            let point = t.location(in: self)
+            let point = localPoint(for: event, touch: t)
+            contactWindows[id] = event.windowNumber
             if isHandlePoint(point), movingDirectID == nil, activeDirectID == nil {
                 usingDirect = true
                 movingDirectID = id
@@ -449,9 +472,9 @@ final class KeySurface: NSView {
     }
 
     override func touchesMoved(with event: NSEvent) {
-        for t in event.touches(matching: .moved, in: self) where t.type == .direct {
+        for t in event.touches(matching: .moved, in: touchView(event)) where t.type == .direct {
             let id = TouchIdentityKey(t.identity)
-            let point = t.location(in: self)
+            let point = localPoint(for: event, touch: t)
             if id == movingDirectID {
                 let sp = screenPoint(for: point)
                 lastMovingPoint = sp
@@ -466,9 +489,9 @@ final class KeySurface: NSView {
     override func touchesEnded(with event: NSEvent) {
         onTouchActivity()
         let hadModifierBefore = directShift || directCommand
-        for t in event.touches(matching: [.ended, .cancelled], in: self) where t.type == .direct {
+        for t in event.touches(matching: [.ended, .cancelled], in: touchView(event)) where t.type == .direct {
             let id = TouchIdentityKey(t.identity)
-            let point = t.location(in: self)
+            let point = localPoint(for: event, touch: t)
             let cancelled = t.phase == .cancelled
             if id == movingDirectID {
                 movingDirectID = nil
@@ -495,7 +518,12 @@ final class KeySurface: NSView {
             }
         }
         // Reconcile against live touching set so a missed/stale touch identity can never leave Command/Shift stuck.
-        let liveIDs = Set(event.touches(matching: .touching, in: self).filter { $0.type == .direct }.map { TouchIdentityKey($0.identity) })
+        let localIDs = Set(event.touches(matching: .touching, in: touchView(event))
+            .filter { $0.type == .direct }.map { TouchIdentityKey($0.identity) })
+        // Each input region reports only its own contacts. A lift on the right
+        // must not release Shift held by a finger in the left window.
+        contactWindows = contactWindows.filter { $0.value != event.windowNumber || localIDs.contains($0.key) }
+        let liveIDs = contactWindows.keys
         let prunedDirect = direct.filter { liveIDs.contains($0.key) }
         if prunedDirect.count != direct.count {
             direct = prunedDirect

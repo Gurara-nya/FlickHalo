@@ -12,21 +12,22 @@ package struct KeyboardGate {
     package var hardware = false
     package init() {}
 
-    package mutating func begin(_ intent: Intent) -> UInt64? {
-        if !visible {
-            switch intent {
-            case .notification: return nil
-            case .click, .focusChange:
-                if !automatic || hardware { return nil }
-            case .manual: break
-            }
+    private func allows(_ intent: Intent) -> Bool {
+        switch intent {
+        case .notification: return visible && !suppressed
+        case .click, .focusChange: return visible || (automatic && !hardware)
+        case .manual: return true
         }
+    }
+
+    package mutating func begin(_ intent: Intent) -> UInt64? {
+        guard allows(intent) else { return nil }
         revision &+= 1
         return revision
     }
 
     package mutating func confirm(_ ticket: UInt64, _ intent: Intent) -> Bool {
-        guard ticket == revision, intent != .notification || (visible && !suppressed) else { return false }
+        guard ticket == revision, allows(intent) else { return false }
         visible = true
         suppressed = false
         return true

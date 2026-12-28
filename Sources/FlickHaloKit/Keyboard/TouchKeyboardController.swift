@@ -141,6 +141,7 @@ public final class TouchKeyboardController {
         observer.onTouchFocus = { [weak self] in self?.handleTouchFocus() }
         observer.onCaretTap = { [weak self] in self?.handleCaretTap() }
         observer.onScreen = { [weak self] in
+            self?.view.cancel()
             self?.lastScreen = nil
             self?.arrange()
             self?.recheck()
@@ -150,10 +151,11 @@ public final class TouchKeyboardController {
             self?.updateNativeWatcher()
             self?.dismiss(safe: true)
         }
-        hardware.changed = { [weak self] present, coexist in
+        hardware.changed = { [weak self] present, coexist, padMini in
             guard let self else { return }
             self.preferences.connected = present
             self.preferences.coexist = coexist
+            self.preferences.padMiniAvailable = padMini
             self.applyPreferences()
         }
         owner?.focusMonitor.onTrustChanged = { [weak self] trusted in
@@ -193,7 +195,12 @@ public final class TouchKeyboardController {
     }
 
     private func updateNativeWatcher() {
-        observer.setNativeTouchWatcherEnabled(preferences.automatic && !gate.hardware && !locked)
+        let enabled = preferences.automatic && !gate.hardware && !locked
+        observer.setNativeTouchWatcherEnabled(enabled)
+        let useMini = enabled && preferences.padMiniAvailable && preferences.padMiniEnabled && AXIsProcessTrusted()
+        if !observer.setPadMiniEnabled(useMini) {
+            preferences.notice = "无法连接 Pad Mini 触摸屏，仍可手动呼出键盘"
+        }
     }
 
     public static func systemKeyboard() {
@@ -238,6 +245,11 @@ public final class TouchKeyboardController {
     public func toggle() {
         if gate.visible || resolvingTap { dismiss(manual: true) }
         else { resolve(.manual, nil) }
+    }
+
+    package var automatic: Bool {
+        get { preferences.automatic }
+        set { preferences.automatic = newValue }
     }
 
     func resetLearning() {
@@ -455,9 +467,15 @@ public final class TouchKeyboardController {
         guard let screen = (preferences.floating ? lastScreen : nil) ??
                 NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
         lastScreen = screen
+        let split = KeyboardLayout.usesSplitLayout(in: screen.visibleFrame, floating: preferences.floating,
+                                                   requested: preferences.split)
+        if view.split != split {
+            view.cancel()
+            view.split = split
+        }
         let frame = KeyboardLayout.panel(in: screen.visibleFrame, floating: preferences.floating,
                                          scale: owner?.settings.touchScaleMode.factor ?? 1,
-                                         position: preferences.position(screen), avoiding: target.rect)
+                                         position: preferences.position(screen), avoiding: target.rect, split: view.split)
         panel.show(frame)
     }
 
@@ -515,7 +533,6 @@ public final class TouchKeyboardController {
     private func press(_ key: KeyFace) {
         let allowSecure = preferences.allowSecureInput
         guard gate.visible, !locked, (allowSecure || !IsSecureEventInputEnabled()) else { dismiss(safe: true); return }
-        defer { view.needsDisplay = true }
         let secureNow = target?.secure == true || IsSecureEventInputEnabled()
         if view.secureMode != secureNow { view.secureMode = secureNow }
         let language = secureNow ? .english : preferences.language

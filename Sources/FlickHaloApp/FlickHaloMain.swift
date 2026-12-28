@@ -9,6 +9,7 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     private var settingsController: SettingsWindowController!
     private var statusItem: NSStatusItem!
     private var systemKeyboardMenuItem: NSMenuItem?
+    private var automaticKeyboardMenuItem: NSMenuItem?
     private var launchAtLoginMenuItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -91,6 +92,7 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
         add("打开听写", PodTab.voice.systemImage, #selector(expandVoicePod))
         add("问 AI", PodTab.askAI.systemImage, #selector(expandAskAIPod))
         add("切换触控键盘", "keyboard", #selector(toggleKeyboard))
+        automaticKeyboardMenuItem = add("点输入框自动弹出", "keyboard.badge.ellipsis", #selector(toggleAutomaticKeyboard))
         systemKeyboardMenuItem = add("切换系统辅助功能键盘", "accessibility", #selector(toggleSystemKeyboard))
         add("键盘设置…", "slider.horizontal.3", #selector(openKeyboardSettings))
         add("快捷键", PodTab.keystrip.systemImage, #selector(expandKeystripPod))
@@ -127,6 +129,7 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        automaticKeyboardMenuItem?.state = coordinator.keyboard.automatic ? .on : .off
         if let item = systemKeyboardMenuItem {
             let enabled = coordinator.keyboard.refreshSystemKeyboardState()
             item.title = enabled ? "关闭系统辅助功能键盘" : "打开系统辅助功能键盘"
@@ -138,6 +141,7 @@ final class FlickHaloAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
     }
 
     @objc private func toggleKeyboard() { coordinator.keyboard.toggle() }
+    @objc private func toggleAutomaticKeyboard() { coordinator.keyboard.automatic.toggle() }
     @objc private func openKeyboardSettings() { settingsController.show(section: .keyboard) }
     @objc private func toggleSystemKeyboard() { coordinator.keyboard.toggleSystemKeyboard() }
     @objc private func toggleLaunchAtLogin() {

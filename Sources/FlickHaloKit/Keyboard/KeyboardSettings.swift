@@ -13,6 +13,9 @@ final class KeyboardPreferences {
     var keyFlicks: Bool { didSet { defaults.set(keyFlicks, forKey: "keyboard.flicks"); changed() } }
     var language: KeyboardLanguage { didSet { defaults.set(language.rawValue, forKey: "keyboard.language"); changed() } }
     var floating: Bool { didSet { defaults.set(floating, forKey: "keyboard.float"); changed() } }
+    var split: Bool { didSet { defaults.set(split, forKey: "keyboard.split"); changed() } }
+    var padMiniAvailable = false
+    var padMiniEnabled: Bool { didSet { defaults.set(padMiniEnabled, forKey: "keyboard.padMini"); changed() } }
     var connected = false
     var coexist = false
     var visible = false
@@ -26,6 +29,8 @@ final class KeyboardPreferences {
         paste = defaults.bool(forKey: "keyboard.paste")
         allowSecureInput = defaults.object(forKey: "keyboard.secureDirect") as? Bool ?? true
         keyFlicks = defaults.object(forKey: "keyboard.flicks") as? Bool ?? true
+        padMiniEnabled = defaults.bool(forKey: "keyboard.padMini")
+        split = defaults.bool(forKey: "keyboard.split")
         floating = defaults.bool(forKey: "keyboard.float")
         language = KeyboardLanguage(rawValue: defaults.string(forKey: "keyboard.language") ?? "") ?? .chinese
     }
@@ -60,6 +65,12 @@ struct KeyboardSettings: View {
                 Text("点输入框自动弹出").tag(true)
                 Text("只手动呼出").tag(false)
             }.pickerStyle(.segmented)
+            if prefs.padMiniAvailable {
+                Toggle("Pad Mini 直触兼容（实验性）", isOn: $prefs.padMiniEnabled)
+                    .disabled(!prefs.automatic)
+                Text("开启后，轻环从内置 GT9966 触摸屏识别短点按，不记录触点。若与 OPDTouchControl 键盘重叠，请只保留一套自动弹出。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Toggle("接入实体键盘时自动收起", isOn: $prefs.respectHardware)
             if prefs.connected && prefs.respectHardware {
                 Label("检测到实体键盘，仍可手动呼出", systemImage: "keyboard").foregroundStyle(.secondary)
@@ -80,6 +91,11 @@ struct KeyboardSettings: View {
                 ForEach(KeyboardLanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             Toggle("紧凑浮动", isOn: $prefs.floating)
+            Toggle("横屏分体键盘", isOn: $prefs.split)
+            if prefs.split {
+                Text("宽屏停靠时按键分到两侧，左右拇指都能按空格。竖屏、窄屏和紧凑浮动时自动恢复整排。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Toggle("字母键下滑输数字与符号", isOn: $prefs.keyFlicks)
             Toggle("允许密码框安全直输", isOn: $prefs.allowSecureInput)
             Toggle("兼容粘贴（临时使用剪贴板）", isOn: $prefs.paste)

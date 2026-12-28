@@ -49,14 +49,31 @@ package enum KeyboardDragOutcome: Equatable, Sendable {
 }
 
 package enum KeyboardLayout {
+    package static func usesSplitLayout(in screen: CGRect, floating: Bool, requested: Bool) -> Bool {
+        requested && !floating && screen.width > screen.height && screen.width >= 760
+    }
+
+    private static func bankWidth(_ size: CGSize) -> CGFloat {
+        min((size.width - 20) * 0.43, max(344, min(440, size.height * 1.1)))
+    }
+
+    /// Window coordinates, measured up from the lower edge of the panel.
+    static func splitOpening(_ size: CGSize) -> CGRect {
+        let inset = 10 + bankWidth(size) + 7
+        return CGRect(x: inset, y: 0, width: max(0, size.width - 2 * inset),
+                      height: max(0, size.height - top(size) - 5))
+    }
+
     package static func panel(in screen: CGRect, floating: Bool, scale: CGFloat, position: CGPoint?,
-                              avoiding target: CGRect? = nil) -> CGRect {
+                              avoiding target: CGRect? = nil, split: Bool = false) -> CGRect {
         let portrait = screen.height > screen.width
         let maxWidth = max(1, screen.width - 20)
         let maxHeight = max(1, screen.height - 20)
         let height = min(maxHeight, max(258, floating ? 278 * scale :
             min(450 * scale, screen.height * (portrait ? 0.30 : 0.375) * scale)))
-        let width = min(maxWidth, floating ? 626 * scale : min(1190 * scale, max(760, height * 2.88)))
+        let useSplit = usesSplitLayout(in: screen, floating: floating, requested: split)
+        let dockedWidth = useSplit ? 1720 * scale : min(1190 * scale, max(760, height * 2.88))
+        let width = min(maxWidth, floating ? 626 * scale : dockedWidth)
         let p = position ?? CGPoint(x: 0.5, y: 0.18)
         var origin = CGPoint(x: screen.minX + 10 + (maxWidth - width) * (floating ? p.x : 0.5),
                              y: screen.minY + 10 + (maxHeight - height) * (floating ? p.y : 0))
@@ -66,7 +83,9 @@ package enum KeyboardLayout {
         let shouldAvoid = !(floating && position != nil)
         if shouldAvoid, let target, target.height <= screen.height * 0.28 {
             let padded = target.insetBy(dx: -12, dy: -12)
-            if CGRect(origin: origin, size: size).intersects(padded) {
+            let inOpening = useSplit && splitOpening(size).insetBy(dx: 12, dy: 12)
+                .offsetBy(dx: origin.x, dy: origin.y).contains(padded)
+            if !inOpening && CGRect(origin: origin, size: size).intersects(padded) {
                 if padded.maxY + height <= screen.maxY - 10 { origin.y = padded.maxY }
                 else if padded.minY - height >= screen.minY + 10 { origin.y = padded.minY - height }
                 else if padded.maxX + width < screen.maxX - 10 { origin.x = padded.maxX }
@@ -235,7 +254,7 @@ package enum KeyboardLayout {
         }
     }
 
-    package static func keys(size: CGSize, page: Int, chinese: Bool, shifted: Bool) -> [KeyCell] {
+    package static func keys(size: CGSize, page: Int, chinese: Bool, shifted: Bool, split: Bool = false) -> [KeyCell] {
         let characters: [[String]]
         let marks: [KeyFace]
         switch page {
@@ -271,10 +290,31 @@ package enum KeyboardLayout {
             [1.42, 1.18, 1.04, 4.28, 1.04, 1.04, 1.40]
         ]
         let margin: CGFloat = size.width > 690 ? 10 : 7
-        let unit = (size.width - margin * 2) / 11.4
         let top = top(size)
         let pitch = max(1, (size.height - top - margin) / 4)
         var result = [KeyCell]()
+        result.reserveCapacity(40)
+        if split && size.width >= 740 {
+            let half = bankWidth(size)
+            // QWERT | YUIOP, ASDFG | HJKL, ZXCVB | NM. Each thumb gets a Space key.
+            let cuts = [5, 5, 6, 4]
+            for (row, keys) in rows.enumerated() {
+                let cut = cuts[row]
+                for left in [true, false] {
+                    let range = left ? 0..<cut : (row == 3 ? cut - 1 : cut)..<keys.count
+                    let widths = range.map { keys[$0] == .space ? 2.14 : weights[row][$0] }
+                    let unit = half / widths.reduce(0, +)
+                    var x = left ? margin : size.width - margin - half
+                    for (index, weight) in zip(range, widths) {
+                        let rect = CGRect(x: x, y: top + CGFloat(row) * pitch, width: weight * unit, height: pitch)
+                        result.append(.init(face: keys[index], rect: rect))
+                        x += rect.width
+                    }
+                }
+            }
+            return result
+        }
+        let unit = (size.width - margin * 2) / 11.4
         for (row, keys) in rows.enumerated() {
             var x = margin + (row == 1 ? unit * 0.5 : 0)
             for (key, weight) in zip(keys, weights[row]) {

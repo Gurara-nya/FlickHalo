@@ -92,7 +92,7 @@ extension KeySurface {
             let handle = KeyboardLayout.handle(bounds.size)
             rounded(CGRect(x: bounds.midX - 25, y: handle * 0.5, width: 50, height: 4), radius: 2,
                     color: ink.withAlphaComponent(0.28))
-            for cell in rows where (!expanded && !symbolDrawer) || cell.rect.minY >= bottom {
+            for cell in rows where cell.face != .space && ((!expanded && !symbolDrawer) || cell.rect.minY >= bottom) {
                 paintKey(cell, amount: 0)
             }
         }
@@ -108,6 +108,7 @@ extension KeySurface {
             height: Int(bounds.height.rounded()),
             scale: Int((scale * 10).rounded()),
             page: page,
+            split: split,
             language: language,
             shifted: shifted,
             caps: modifiers.caps,
@@ -115,8 +116,6 @@ extension KeySurface {
             dark: dark,
             strong: strong,
             solid: solid,
-            scrubbed: touch.scrubbed,
-            hasComposition: !composition.raw.isEmpty,
             expanded: expanded,
             symbolDrawer: symbolDrawer,
             secureMode: secureMode,
@@ -148,7 +147,7 @@ extension KeySurface {
             let handle = KeyboardLayout.handle(bounds.size)
             rounded(CGRect(x: bounds.midX - 25, y: handle * 0.5, width: 50, height: 4), radius: 2,
                     color: ink.withAlphaComponent(0.28))
-            for cell in rows where (!expanded && !symbolDrawer) || cell.rect.minY >= bottom {
+            for cell in rows where cell.face != .space && ((!expanded && !symbolDrawer) || cell.rect.minY >= bottom) {
                 paintKey(cell, amount: 0)
             }
         }
@@ -165,11 +164,16 @@ extension KeySurface {
             }
         }
 
-        // Only repaint keys that are actively pressed or releasing and inside dirtyRect.
+        // Space is the only key whose label changes during composition or
+        // cursor scrubbing. Keep it out of the large resting bitmap.
+        for cell in rows where cell.face == .space && cell.rect.intersects(dirtyRect) {
+            paintKey(cell, amount: pressure(.space))
+        }
+
         if touch.current != nil || !released.isEmpty {
             let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
             let bg = surfaceBackgroundColor(solid: solid)
-            for cell in rows where ((!expanded && !symbolDrawer) || cell.rect.minY >= bottom) && cell.rect.intersects(dirtyRect) {
+            for cell in rows where cell.face != .space && ((!expanded && !symbolDrawer) || cell.rect.minY >= bottom) && cell.rect.intersects(dirtyRect) {
                 let amount = pressure(cell.face)
                 if amount > 0.001 {
                     // Clear resting key slot before drawing depressed key offset.

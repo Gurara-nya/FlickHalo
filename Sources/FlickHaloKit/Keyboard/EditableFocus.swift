@@ -488,58 +488,65 @@ actor AXFocusReader {
     }
 }
 
+package struct NativeTouchSnapshot: Equatable {
+    package var downs: Int64 = -1
+    package var ups: Int64 = -1
+    package var reports: Int64 = -1
+    package var cancels: Int64 = -1
+
+    /// Once all fingers are up, a new contact must advance Downs, even for
+    /// a tap that begins and ends within one polling interval.
+    package static func read(after previous: Self? = nil, property: (String) -> Int64) -> Self {
+        let downs = property("ErhaiTouchNativeDowns")
+        if let previous, downs >= 0, downs == previous.downs, previous.ups == downs {
+            return previous
+        }
+        return Self(downs: downs, ups: property("ErhaiTouchNativeUps"),
+                    reports: property("ErhaiTouchNativeReports"), cancels: property("ErhaiTouchNativeCancels"))
+    }
+}
+
 /// Reads native touch driver counters on demand so focus changes and direct finger taps
 /// on display-integrated touchscreens (where AppKit global monitors may receive nothing)
 /// are detected without opening any HID input stream.
 private final class NativeTouchCounter {
-    struct Snapshot {
-        var downs: Int64
-        var ups: Int64
-        var reports: Int64
-        var cancels: Int64
-    }
-
     private var service: io_service_t = 0
     private var lastDowns: Int64 = -1
     private var lastUps: Int64 = -1
     var isAvailable: Bool { service != 0 }
 
     init() {
-        let matched = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiTouchHID"))
-        if matched != 0 {
-            service = matched
-            let snap = snapshot()
-            lastDowns = snap.downs
-            lastUps = snap.ups
-        }
+        service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiTouchHID"))
     }
 
     deinit {
         if service != 0 { IOObjectRelease(service) }
     }
 
-    func snapshot() -> Snapshot {
-        guard service != 0 else { return Snapshot(downs: -1, ups: -1, reports: -1, cancels: -1) }
-        func int64(_ key: String) -> Int64 {
-            guard let ref = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue(),
-                  let num = ref as? NSNumber else { return -1 }
-            return num.int64Value
-        }
-        return Snapshot(
-            downs: int64("ErhaiTouchNativeDowns"),
-            ups: int64("ErhaiTouchNativeUps"),
-            reports: int64("ErhaiTouchNativeReports"),
-            cancels: int64("ErhaiTouchNativeCancels")
-        )
+    private func int64(_ key: String) -> Int64 {
+        guard service != 0,
+              let ref = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue(),
+              let num = ref as? NSNumber else { return -1 }
+        return num.int64Value
+    }
+
+    func snapshot(after previous: NativeTouchSnapshot? = nil) -> NativeTouchSnapshot {
+        NativeTouchSnapshot.read(after: previous, property: int64)
+    }
+
+    // The AX and polling paths have independent cursors so neither consumes
+    // the other's tap. Only an explicit reset synchronizes both.
+    func resetActivity(to snap: NativeTouchSnapshot) {
+        lastDowns = snap.downs
+        lastUps = snap.ups
     }
 
     func consumeTouchActivity() -> Bool {
         guard service != 0 else { return false }
-        let snap = snapshot()
-        guard snap.downs >= 0 || snap.ups >= 0 else { return false }
-        let changed = (snap.downs != lastDowns && lastDowns >= 0) || (snap.ups != lastUps && lastUps >= 0)
-        lastDowns = snap.downs
-        lastUps = snap.ups
+        let downs = int64("ErhaiTouchNativeDowns"), ups = int64("ErhaiTouchNativeUps")
+        let changed = (downs > lastDowns && lastDowns >= 0) || (ups > lastUps && lastUps >= 0)
+        if downs >= 0 { lastDowns = downs }
+        if ups >= 0 { lastUps = ups }
         return changed
     }
 }
@@ -552,12 +559,11 @@ final class EditableFocusObserver: NSObject {
     private var local: Any?
     private var eventTap: CFMachPort?
     private var eventTapSource: CFRunLoopSource?
+    private var miniMonitor: PadMiniTouchMonitor?
+    private var miniTapTask: Task<Void, Never>?
     private var nativeTouchTimer: Timer?
     private var nativeTouchWatcherEnabled = false
-    private var watchDowns: Int64 = -1
-    private var watchUps: Int64 = -1
-    private var watchReports: Int64 = -1
-    private var watchCancels: Int64 = -1
+    private var watch = NativeTouchSnapshot()
     private var watchDownStartTime: CFTimeInterval = 0
     private var watchDownStartReports: Int64 = 0
     private var watchDownCountAtStart: Int64 = 0
@@ -595,8 +601,32 @@ final class EditableFocusObserver: NSObject {
         watchDownWasOwn = true
         directTapTask?.cancel()
         directTapTask = nil
-        _ = nativeTouch.consumeTouchActivity()
-        syncNativeWatchBaseline()
+        if nativeTouchTimer != nil { syncNativeWatchBaseline() }
+    }
+
+    func setPadMiniEnabled(_ enabled: Bool) -> Bool {
+        guard enabled else {
+            miniTapTask?.cancel()
+            miniTapTask = nil
+            miniMonitor = nil
+            return true
+        }
+        if miniMonitor == nil {
+            miniMonitor = PadMiniTouchMonitor { [weak self] in
+                guard let self else { return }
+                // Prefer the coordinate-bearing AppKit tap when it also arrives.
+                self.miniTapTask?.cancel()
+                self.miniTapTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(65))
+                    guard !Task.isCancelled, let self, self.miniMonitor != nil, self.down == nil else { return }
+                    let now = CACurrentMediaTime()
+                    guard now - self.lastOwnPanelTouchTime > 0.35, now - self.lastNonTapTime > 0.4,
+                          now - self.lastUserTouchTime > 0.15 else { return }
+                    self.onNativeTap()
+                }
+            }
+        }
+        return miniMonitor != nil
     }
 
     func setNativeTouchWatcherEnabled(_ enabled: Bool) {
@@ -605,15 +635,14 @@ final class EditableFocusObserver: NSObject {
     }
 
     private func syncNativeWatchBaseline() {
-        guard nativeTouch.isAvailable else { return }
-        let snap = nativeTouch.snapshot()
-        if snap.downs >= 0 { watchDowns = snap.downs }
-        if snap.ups >= 0 { watchUps = snap.ups }
-        if snap.reports >= 0 { watchReports = snap.reports }
-        if snap.cancels >= 0 { watchCancels = snap.cancels }
-        if watchDowns == watchUps {
-            watchDownStartTime = 0
-        }
+        watch = nativeTouch.snapshot()
+        nativeTouch.resetActivity(to: watch)
+        watchDownStartTime = 0
+        watchDownWasOwn = watch.downs > watch.ups
+    }
+
+    private func consumeNativeActivity() -> Bool {
+        nativeTouchTimer != nil && nativeTouch.consumeTouchActivity()
     }
 
     private func updateNativeTouchWatcher() {
@@ -622,9 +651,7 @@ final class EditableFocusObserver: NSObject {
             if nativeTouchTimer == nil {
                 syncNativeWatchBaseline()
                 nativeTouchTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        self?.pollNativeTouchTap()
-                    }
+                    MainActor.assumeIsolated { self?.pollNativeTouchTap() }
                 }
             }
         } else {
@@ -634,46 +661,36 @@ final class EditableFocusObserver: NSObject {
     }
 
     private func pollNativeTouchTap() {
-        guard nativeTouch.isAvailable else { return }
-        let snap = nativeTouch.snapshot()
-        guard snap.downs >= 0, snap.ups >= 0 else { return }
-        if watchDowns < 0 {
-            watchDowns = snap.downs
-            watchUps = snap.ups
-            watchReports = snap.reports
-            watchCancels = snap.cancels
+        let previous = watch
+        let snap = nativeTouch.snapshot(after: previous)
+        guard snap.downs >= 0, snap.ups >= 0, snap != previous else { return }
+        watch = snap
+        guard previous.downs >= 0, previous.ups >= 0, snap.downs >= previous.downs, snap.ups >= previous.ups else {
+            watchDownStartTime = 0
+            watchDownWasOwn = false
+            nativeTouch.resetActivity(to: snap)
             return
         }
         let now = CACurrentMediaTime()
-        let cancelled = snap.cancels >= 0 && watchCancels >= 0 && snap.cancels != watchCancels
-        let downDelta = snap.downs - watchDowns
-        let upDelta = snap.ups - watchUps
+        let cancelled = snap.cancels >= 0 && previous.cancels >= 0 && snap.cancels != previous.cancels
+        let downDelta = snap.downs - previous.downs
+        let upDelta = snap.ups - previous.ups
 
         if downDelta > 0 && watchDownStartTime == 0 {
             watchDownStartTime = now
-            watchDownStartReports = max(0, watchReports)
-            watchDownCountAtStart = watchDowns
+            watchDownStartReports = max(0, previous.reports)
+            watchDownCountAtStart = previous.downs
             watchDownWasOwn = (now - lastOwnPanelTouchTime) < 0.12
         }
 
         if cancelled {
             watchDownStartTime = 0
             watchDownWasOwn = false
-            watchDowns = snap.downs
-            watchUps = snap.ups
-            watchReports = snap.reports
-            watchCancels = snap.cancels
             markNonTap(now)
             return
         }
 
-        let completedTap = upDelta > 0 && snap.ups >= snap.downs
-        watchDowns = snap.downs
-        watchUps = snap.ups
-        watchReports = snap.reports
-        watchCancels = snap.cancels
-
-        guard completedTap else { return }
+        guard upDelta > 0, snap.ups >= snap.downs else { return }
         let duration = watchDownStartTime > 0 ? (now - watchDownStartTime) : 0.1
         let reportDelta = snap.reports >= 0 ? max(0, snap.reports - watchDownStartReports) : 0
         let fingerCount = max(1, snap.downs - watchDownCountAtStart)
@@ -733,7 +750,7 @@ final class EditableFocusObserver: NSObject {
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .tailAppendEventTap,
-            options: .defaultTap,
+            options: .listenOnly,
             eventsOfInterest: mask,
             callback: { _, type, event, userInfo in
                 guard let userInfo else { return Unmanaged.passUnretained(event) }
@@ -765,7 +782,7 @@ final class EditableFocusObserver: NSObject {
         guard let top = NSScreen.screens.first?.frame.maxY else { return }
         let point = CGPoint(x: cgLocation.x, y: top - cgLocation.y)
         // Ignore events over FlickHalo's own non-activating panels.
-        for window in NSApp.windows where window.isVisible && ownPanel(window) && window.frame.contains(point) {
+        for window in NSApp.windows where window.isVisible && !window.ignoresMouseEvents && window.frame.contains(point) && ownPanel(window) {
             recordOwnTouchActivity()
             return
         }
@@ -856,7 +873,7 @@ final class EditableFocusObserver: NSObject {
         lastUserTouchTime = 0
         directTapTask?.cancel()
         directTapTask = nil
-        _ = nativeTouch.consumeTouchActivity()
+        _ = consumeNativeActivity()
     }
 
     private func handleEvent(_ event: NSEvent) {
@@ -992,10 +1009,10 @@ final class EditableFocusObserver: NSObject {
     private func hadRecentExternalTapActivity() -> Bool {
         let now = CACurrentMediaTime()
         if now - lastOwnPanelTouchTime < 0.35 || now - lastNonTapTime < 0.40 {
-            _ = nativeTouch.consumeTouchActivity()
+            _ = consumeNativeActivity()
             return false
         }
-        if nativeTouch.consumeTouchActivity() {
+        if consumeNativeActivity() {
             lastUserTouchTime = now
             return true
         }
@@ -1033,7 +1050,7 @@ final class EditableFocusObserver: NSObject {
             let now = CACurrentMediaTime()
             let recentExternalTouch =
                 (now - lastOwnPanelTouchTime >= 0.35 && now - lastNonTapTime >= 0.40) &&
-                (nativeTouch.consumeTouchActivity() || (lastUserTouchTime > 0 && now - lastUserTouchTime <= 0.60))
+                (consumeNativeActivity() || (lastUserTouchTime > 0 && now - lastUserTouchTime <= 0.60))
             if recentExternalTouch {
                 lastUserTouchTime = now
             }
